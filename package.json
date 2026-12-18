@@ -1,0 +1,10 @@
+{
+  "name": "stellar-fluid-visualizer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stellar Fluid Galaxy Audio Graphic Visualizer with Liquid Glass UI, draggable Notepad, and Simulated macOS Browser",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

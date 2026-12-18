@@ -1,0 +1,433 @@
+/* ==========================================================================
+   Stellar Fluid — Frosted Clear & Liquid Glass Morphism System
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+  --glass-hue: 220;
+  --glass-hue-secondary: calc(var(--glass-hue) + 38);
+  --glass-frost: 52; /* 0 = crystal clear, 100 = dense frost */
+  --glass-tint: 8;   /* 0 = pure neutral glass, 60 = vivid hue tint */
+  --glass-blur: calc(8px + var(--glass-frost) * 0.3px);
+
+  --glass-accent: hsl(var(--glass-hue) 86% 70%);
+  --glass-accent-soft: hsl(var(--glass-hue) 86% 68% / 0.24);
+  --glass-accent-glow: hsl(var(--glass-hue) 92% 68% / 0.42);
+
+  --text-primary: rgba(248, 250, 255, 0.96);
+  --text-secondary: rgba(220, 226, 240, 0.78);
+  --text-muted: rgba(190, 198, 218, 0.56);
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+
+  accent-color: var(--glass-accent);
+  scrollbar-color: rgba(255, 255, 255, 0.28) rgba(10, 14, 24, 0.28);
+  scrollbar-width: auto;
+}
+
+::selection {
+  background: hsl(var(--glass-hue) 82% 62% / 0.42);
+  color: #ffffff;
+}
+
+/* Base translucent glass structure */
+.glass-surface,
+.glass-window {
+  position: relative;
+  color: var(--text-primary);
+  backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+}
+
+/* ==========================================================================
+   Variant 1 (DEFAULT): FROSTED CLEAR (Image 1 & 2 clean airy frosted glass)
+   ========================================================================== */
+html[data-glass-variant='frosted'] .glass-surface,
+html[data-glass-variant='frosted'] .glass-window {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.055 + var(--glass-frost) * 0.0009)) 0%,
+      rgba(255, 255, 255, calc(0.025 + var(--glass-frost) * 0.0006)) 48%,
+      hsl(var(--glass-hue) 68% 68% / calc(var(--glass-tint) * 0.0038)) 100%
+    ),
+    rgba(24, 28, 38, calc(0.14 + var(--glass-frost) * 0.0022));
+  border: 1px solid rgba(255, 255, 255, calc(0.24 + var(--glass-frost) * 0.0014));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.14),
+    0 20px 54px rgba(0, 0, 0, 0.48),
+    0 0 22px hsl(var(--glass-hue) 75% 68% / calc(var(--glass-tint) * 0.004));
+}
+
+html[data-glass-variant='frosted'] .glass-surface::before,
+html[data-glass-variant='frosted'] .glass-window::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(65% 40% at 22% 0%, rgba(255, 255, 255, 0.16) 0%, transparent 70%),
+    radial-gradient(55% 40% at 78% 100%, rgba(255, 255, 255, 0.11) 0%, transparent 72%);
+}
+
+/* ==========================================================================
+   Variant 2: LIQUID GLASS (thick specular bevels & crystalline lens sheen)
+   ========================================================================== */
+html[data-glass-variant='liquid'] .glass-surface,
+html[data-glass-variant='liquid'] .glass-window {
+  background:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, calc(0.11 + var(--glass-frost) * 0.0008)) 0%,
+      hsl(var(--glass-hue) 68% 64% / calc(var(--glass-tint) * 0.005)) 50%,
+      rgba(255, 255, 255, 0.04) 100%
+    ),
+    rgba(20, 24, 36, calc(0.18 + var(--glass-frost) * 0.0024));
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.6),
+    inset 1.5px 0 2px rgba(255, 255, 255, 0.28),
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.24),
+    0 22px 54px rgba(0, 0, 0, 0.56);
+}
+
+html[data-glass-variant='liquid'] .glass-surface::before,
+html[data-glass-variant='liquid'] .glass-window::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0.03) 34%,
+    transparent 68%
+  );
+  mix-blend-mode: screen;
+}
+
+/* ==========================================================================
+   Variant 3: FLUID CAUSTIC (silky translucent glass + luminous caustic glow)
+   ========================================================================== */
+html[data-glass-variant='fluid'] .glass-surface,
+html[data-glass-variant='fluid'] .glass-window {
+  background:
+    radial-gradient(
+      120% 95% at 50% 105%,
+      hsl(var(--glass-hue) 90% 68% / calc(0.12 + var(--glass-tint) * 0.0055)) 0%,
+      hsl(var(--glass-hue-secondary) 86% 64% / calc(0.05 + var(--glass-tint) * 0.003)) 48%,
+      transparent 78%
+    ),
+    rgba(18, 22, 34, calc(0.16 + var(--glass-frost) * 0.0022));
+  backdrop-filter: blur(calc(var(--glass-blur) * 1.12)) saturate(190%);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.12)) saturate(190%);
+  border: 1px solid hsl(var(--glass-hue) 70% 84% / 0.42);
+  box-shadow:
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.48),
+    inset 0 -3px 12px hsl(var(--glass-hue) 90% 68% / calc(0.14 + var(--glass-tint) * 0.005)),
+    0 18px 46px rgba(0, 0, 0, 0.5),
+    0 10px 30px -4px hsl(var(--glass-hue) 90% 64% / calc(0.22 + var(--glass-tint) * 0.006));
+}
+
+html[data-glass-variant='fluid'] .glass-surface::after {
+  content: '';
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: -14px;
+  height: 20px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: -1;
+  background: linear-gradient(
+    90deg,
+    hsl(var(--glass-hue) 92% 66% / 0.48),
+    hsl(var(--glass-hue-secondary) 92% 66% / 0.42),
+    hsl(var(--glass-hue) 92% 72% / 0.46)
+  );
+  filter: blur(14px);
+  opacity: calc(0.32 + var(--glass-tint) * 0.008);
+}
+
+/* ==========================================================================
+   Variant 4: OBSIDIAN (Image 2 smoked charcoal macOS glassmorphism)
+   ========================================================================== */
+html[data-glass-variant='obsidian'] .glass-surface,
+html[data-glass-variant='obsidian'] .glass-window {
+  background:
+    radial-gradient(
+      circle at 86% 24%,
+      rgba(255, 255, 255, 0.08) 0%,
+      transparent 44%
+    ),
+    radial-gradient(
+      circle at 12% 82%,
+      rgba(255, 255, 255, 0.06) 0%,
+      transparent 42%
+    ),
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.06) 0%,
+      hsl(var(--glass-hue) 48% 45% / calc(var(--glass-tint) * 0.004)) 48%,
+      rgba(12, 14, 18, calc(0.56 + var(--glass-frost) * 0.003)) 100%
+    );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.24),
+    0 24px 62px rgba(0, 0, 0, 0.72);
+}
+
+/* ==========================================================================
+   Clean Glass Interactive Controls
+   ========================================================================== */
+.glass-input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.glass-input::placeholder {
+  color: var(--text-muted);
+}
+
+.glass-input:focus-visible {
+  border-color: rgba(255, 255, 255, 0.54);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.glass-action-btn,
+.glass-pill-btn,
+.glass-icon-btn,
+.glass-mini-btn,
+.minimal-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 120ms ease,
+    background 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.minimal-icon-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.minimal-icon-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.minimal-icon-btn.is-active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.glass-action-btn {
+  padding: 8px 15px;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.glass-pill-btn {
+  padding: 7px 12px;
+  border-radius: 999px;
+  font-size: 0.77rem;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.glass-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.glass-mini-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.glass-action-btn:hover,
+.glass-pill-btn:hover,
+.glass-icon-btn:hover,
+.glass-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+
+.glass-pill-btn.is-active,
+.glass-pill-btn.is-selected {
+  background: hsl(var(--glass-hue) 78% 64% / 0.28);
+  border-color: rgba(255, 255, 255, 0.56);
+}
+
+.glass-mini-btn.danger:hover {
+  background: rgba(255, 92, 92, 0.26);
+  border-color: rgba(255, 130, 130, 0.55);
+}
+
+/* ==========================================================================
+   Custom Range Sliders
+   ========================================================================== */
+input[type='range'].glass-range,
+input[type='range'].hue-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+input[type='range'].glass-range::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+input[type='range'].glass-range::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+input[type='range'].hue-range {
+  forced-color-adjust: none;
+}
+
+input[type='range'].hue-range::-webkit-slider-runnable-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    hsl(0 90% 62%),
+    hsl(60 90% 60%),
+    hsl(120 90% 56%),
+    hsl(180 90% 58%),
+    hsl(240 90% 66%),
+    hsl(300 90% 64%),
+    hsl(360 90% 62%)
+  );
+  border: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+input[type='range'].hue-range::-moz-range-track {
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    hsl(0 90% 62%),
+    hsl(60 90% 60%),
+    hsl(120 90% 56%),
+    hsl(180 90% 58%),
+    hsl(240 90% 66%),
+    hsl(300 90% 64%),
+    hsl(360 90% 62%)
+  );
+  border: 1px solid rgba(255, 255, 255, 0.34);
+}
+
+input[type='range'].glass-range::-webkit-slider-thumb,
+input[type='range'].hue-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+input[type='range'].glass-range::-moz-range-thumb,
+input[type='range'].hue-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+input[type='range']:focus-visible {
+  outline: 2px solid var(--glass-accent);
+  outline-offset: 4px;
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   Forced Colors Fallback
+   ========================================================================== */
+@media (forced-colors: active) {
+  .glass-surface,
+  .glass-window {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border: 1px solid CanvasText !important;
+    box-shadow: none !important;
+  }
+
+  .glass-surface::before,
+  .glass-surface::after,
+  .glass-window::before {
+    display: none !important;
+  }
+
+  .glass-action-btn,
+  .glass-pill-btn,
+  .glass-icon-btn,
+  .glass-mini-btn,
+  .minimal-icon-btn,
+  .island-minimal-btn,
+  .island-submenu-trigger {
+    background: ButtonFace !important;
+    color: ButtonText !important;
+    border: 1px solid ButtonText !important;
+  }
+
+  .is-active,
+  .is-selected {
+    outline: 2px solid Highlight !important;
+  }
+}

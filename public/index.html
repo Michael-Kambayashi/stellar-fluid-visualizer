@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en" data-glass-variant="frosted">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Stellar Fluid — Galaxy Audio Visualizer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles/glass.css" />
+    <link rel="stylesheet" href="/styles/main.css" />
+  </head>
+  <body>
+    <!-- Galaxy & Audio Visualizer Canvases -->
+    <canvas id="galaxy-bg-canvas" aria-hidden="true"></canvas>
+    <canvas id="visualizer-canvas" aria-label="Audio graphic visualizer"></canvas>
+
+    <!-- Draggable Floating Minimalist Windows -->
+    <main id="desktop-windows" class="desktop-windows" aria-label="Floating workspace windows">
+      <!-- Minimalist Frosted Glass Notepad -->
+      <section
+        id="notepad-window"
+        class="floating-window glass-window is-hidden"
+        data-window-id="notepad"
+        aria-label="Notepad"
+        style="left: 56px; top: 72px; width: 370px; height: 420px;"
+      >
+        <div class="window-titlebar window-drag-handle">
+          <div class="traffic-lights" role="group" aria-label="Window controls">
+            <button type="button" class="traffic-btn traffic-close" data-win-action="close" aria-label="Close Notepad">
+              <span aria-hidden="true">&times;</span>
+            </button>
+            <button type="button" class="traffic-btn traffic-min" data-win-action="minimize" aria-label="Minimize Notepad">
+              <span aria-hidden="true">&minus;</span>
+            </button>
+            <button type="button" class="traffic-btn traffic-max" data-win-action="maximize" aria-label="Maximize Notepad">
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+
+          <input
+            type="text"
+            id="notepad-title-input"
+            class="titlebar-inline-input"
+            placeholder="Untitled Note"
+            aria-label="Note title"
+          />
+
+          <div class="window-titlebar-actions">
+            <button type="button" id="notepad-new-btn" class="minimal-icon-btn" title="New Note" aria-label="New Note">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            <div class="notepad-menu-anchor">
+              <button type="button" id="notepad-more-btn" class="minimal-icon-btn" title="Note options" aria-label="Note options" aria-expanded="false">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.7" />
+                  <circle cx="12" cy="12" r="1.7" />
+                  <circle cx="19" cy="12" r="1.7" />
+                </svg>
+              </button>
+              <div id="notepad-dropdown" class="notepad-dropdown glass-surface is-hidden" role="menu">
+                <div class="dropdown-section-label">Notes</div>
+                <div id="notepad-tabs" class="dropdown-notes-list"></div>
+                <div class="dropdown-divider"></div>
+                <div class="dropdown-actions-row">
+                  <button type="button" id="notepad-font-dec" class="glass-mini-btn" aria-label="Decrease font size">A-</button>
+                  <button type="button" id="notepad-font-inc" class="glass-mini-btn" aria-label="Increase font size">A+</button>
+                  <button type="button" id="notepad-copy-btn" class="glass-mini-btn" aria-label="Copy note text">Copy</button>
+                  <button type="button" id="notepad-export-btn" class="glass-mini-btn" aria-label="Save as text">Save</button>
+                  <button type="button" id="notepad-delete-btn" class="glass-mini-btn danger" aria-label="Delete note">Del</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="notepad-body">
+          <textarea
+            id="notepad-textarea"
+            class="notepad-textarea"
+            placeholder="Write thoughts, lyrics, or timestamps..."
+            aria-label="Note content"
+          ></textarea>
+          <footer class="notepad-footer">
+            <span id="notepad-stats">0 words</span>
+            <span id="notepad-saved-state">Saved</span>
+          </footer>
+        </div>
+
+        <div class="window-resize-handle resize-se" data-resize="se" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-e" data-resize="e" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-s" data-resize="s" aria-hidden="true"></div>
+      </section>
+
+      <!-- Minimalist Simulated macOS Browser -->
+      <section
+        id="browser-window"
+        class="floating-window glass-window is-hidden"
+        data-window-id="browser"
+        aria-label="Simulated macOS Browser"
+        style="left: 240px; top: 58px; width: 780px; height: 510px;"
+      >
+        <div class="browser-chrome window-drag-handle">
+          <div class="browser-top-row">
+            <div class="browser-left-cluster">
+              <div class="traffic-lights" role="group" aria-label="Browser window controls">
+                <button type="button" class="traffic-btn traffic-close" data-win-action="close" aria-label="Close Browser">
+                  <span aria-hidden="true">&times;</span>
+                </button>
+                <button type="button" class="traffic-btn traffic-min" data-win-action="minimize" aria-label="Minimize Browser">
+                  <span aria-hidden="true">&minus;</span>
+                </button>
+                <button type="button" class="traffic-btn traffic-max" data-win-action="maximize" aria-label="Maximize Browser">
+                  <span aria-hidden="true">+</span>
+                </button>
+              </div>
+
+              <div class="browser-nav-btns">
+                <button type="button" id="browser-back-btn" class="minimal-icon-btn" title="Back" aria-label="Back">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M15 18l-6-6 6-6" />
+                  </svg>
+                </button>
+                <button type="button" id="browser-fwd-btn" class="minimal-icon-btn" title="Forward" aria-label="Forward">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 18l6-6-6-6" />
+                  </svg>
+                </button>
+                <button type="button" id="browser-home-btn" class="minimal-icon-btn" title="Home" aria-label="Home">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 10.5L12 3l9 7.5" />
+                    <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <form id="browser-omnibox-form" class="browser-omnibox-wrap" autocomplete="off">
+              <input
+                type="text"
+                id="browser-omnibox"
+                class="browser-omnibox"
+                placeholder="www.website.com"
+                aria-label="Address and search bar"
+              />
+            </form>
+
+            <div class="browser-right-cluster">
+              <button
+                type="button"
+                id="browser-sync-toggle"
+                class="minimal-icon-btn is-active"
+                title="Sync embedded videos with visualizer"
+                aria-label="Toggle visualizer sync"
+                aria-pressed="true"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12h3l2.5-6 3.5 12 3-9 2.5 3H21" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                id="browser-tab-audio-btn"
+                class="minimal-icon-btn"
+                title="Capture live tab audio for real FFT"
+                aria-label="Capture live tab audio"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                id="browser-new-tab-btn"
+                class="minimal-icon-btn"
+                title="New Tab"
+                aria-label="New Tab"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="browser-tabs-row" class="browser-tabs-row is-hidden">
+            <div id="browser-tabs" class="browser-tabs" role="tablist" aria-label="Browser tabs"></div>
+          </div>
+        </div>
+
+        <div id="browser-viewport" class="browser-viewport"></div>
+
+        <div class="window-resize-handle resize-se" data-resize="se" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-e" data-resize="e" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-s" data-resize="s" aria-hidden="true"></div>
+      </section>
+
+      <!-- Floating Linked Video Stage (opened from Audio Submenu when linking a video) -->
+      <section
+        id="video-window"
+        class="floating-window glass-window is-hidden"
+        data-window-id="video"
+        aria-label="Linked Video Player"
+        style="right: 48px; top: 72px; width: 420px; height: 290px;"
+      >
+        <div class="window-titlebar window-drag-handle">
+          <div class="traffic-lights" role="group" aria-label="Player window controls">
+            <button type="button" class="traffic-btn traffic-close" data-win-action="close" aria-label="Close Video Player">
+              <span aria-hidden="true">&times;</span>
+            </button>
+            <button type="button" class="traffic-btn traffic-min" data-win-action="minimize" aria-label="Minimize Video Player">
+              <span aria-hidden="true">&minus;</span>
+            </button>
+            <button type="button" class="traffic-btn traffic-max" data-win-action="maximize" aria-label="Maximize Video Player">
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+          <div class="window-title" id="video-window-title">Video Stage</div>
+          <div class="window-titlebar-actions">
+            <span class="audio-mode-chip" id="video-fft-chip">Standby</span>
+          </div>
+        </div>
+
+        <div id="video-stage" class="video-stage">
+          <div class="video-empty-state">
+            <p class="empty-title">No Video Linked</p>
+            <p class="empty-sub">Paste a YouTube, Vimeo, or direct video link from the Island submenu.</p>
+          </div>
+        </div>
+
+        <div class="window-resize-handle resize-se" data-resize="se" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-e" data-resize="e" aria-hidden="true"></div>
+        <div class="window-resize-handle resize-s" data-resize="s" aria-hidden="true"></div>
+      </section>
+    </main>
+
+    <!-- Single Clean Tabbed Popup Submenu -->
+    <div id="island-popovers" class="island-popovers">
+      <section
+        id="submenu-popover"
+        class="island-popover glass-surface is-hidden"
+        role="dialog"
+        aria-label="Controls Submenu"
+      >
+        <div class="submenu-top">
+          <div class="submenu-tabs" role="tablist" aria-label="Control categories">
+            <button type="button" class="submenu-tab is-active" data-submenu-tab="visualizer" role="tab" aria-selected="true">
+              Visualizer
+            </button>
+            <button type="button" class="submenu-tab" data-submenu-tab="audio" role="tab" aria-selected="false">
+              Audio
+            </button>
+            <button type="button" class="submenu-tab" data-submenu-tab="glass" role="tab" aria-selected="false">
+              Glass
+            </button>
+          </div>
+          <button type="button" id="submenu-close-btn" class="minimal-icon-btn" aria-label="Close menu">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Tab 1: Visualizer -->
+        <div class="submenu-panel" data-submenu-panel="visualizer">
+          <div class="popover-section">
+            <div class="section-label">Visualizer Mode</div>
+            <div class="preset-btn-grid">
+              <button type="button" class="glass-pill-btn is-selected" data-viz-mode="stars">
+                Fluid Stars
+              </button>
+              <button type="button" class="glass-pill-btn" data-viz-mode="flux">
+                Flux Waves
+              </button>
+            </div>
+          </div>
+
+          <div class="popover-section" id="star-formation-section">
+            <div class="section-label">Star Formation</div>
+            <div class="preset-btn-grid three-col" id="formation-grid">
+              <button type="button" class="glass-pill-btn is-selected" data-formation="stream">Stream</button>
+              <button type="button" class="glass-pill-btn" data-formation="vortex">Vortex</button>
+              <button type="button" class="glass-pill-btn" data-formation="aurora">Aurora</button>
+            </div>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="viz-reactivity-slider">Reactivity</label>
+            <input type="range" id="viz-reactivity-slider" class="glass-range" min="30" max="200" value="115" />
+            <span id="viz-reactivity-val" class="slider-val">115%</span>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="viz-flow-slider">Flow Speed</label>
+            <input type="range" id="viz-flow-slider" class="glass-range" min="20" max="200" value="100" />
+            <span id="viz-flow-val" class="slider-val">100%</span>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="viz-twinkle-slider">Shimmer</label>
+            <input type="range" id="viz-twinkle-slider" class="glass-range" min="20" max="200" value="120" />
+            <span id="viz-twinkle-val" class="slider-val">120%</span>
+          </div>
+
+          <label class="popover-toggle-row">
+            <input type="checkbox" id="viz-sync-hue-toggle" />
+            <span>Sync visualizer accent with Glass Hue</span>
+          </label>
+        </div>
+
+        <!-- Tab 2: Audio -->
+        <div class="submenu-panel is-hidden" data-submenu-panel="audio">
+          <div class="audio-now-row">
+            <button type="button" id="submenu-play-btn" class="glass-icon-btn" aria-label="Play or pause">
+              <svg id="submenu-play-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="7,4 20,12 7,20" />
+              </svg>
+            </button>
+            <span id="submenu-track-label" class="audio-track-name">Ambient Starlight</span>
+          </div>
+
+          <form id="media-link-form" class="media-link-form">
+            <input
+              type="url"
+              id="media-url-input"
+              class="glass-input"
+              placeholder="Paste YouTube, Vimeo, or direct video URL..."
+              aria-label="Video or audio URL"
+              required
+            />
+            <button type="submit" class="glass-action-btn">Play</button>
+          </form>
+
+          <div class="media-quick-row">
+            <label class="glass-pill-btn file-upload-label">
+              <input type="file" id="media-file-input" accept="video/*,audio/*" hidden />
+              <span>Upload File</span>
+            </label>
+            <button type="button" id="capture-tab-audio-btn" class="glass-pill-btn">
+              Live Tab Audio FFT
+            </button>
+            <button type="button" id="show-video-stage-btn" class="glass-pill-btn">
+              Video Stage
+            </button>
+          </div>
+
+          <div class="popover-section">
+            <div class="section-label">Built-In Real-FFT Synths</div>
+            <div class="preset-btn-grid">
+              <button type="button" class="glass-pill-btn" data-demo-track="nebula">Nebula Drift</button>
+              <button type="button" class="glass-pill-btn" data-demo-track="pulse">Starlight Pulse</button>
+            </div>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="media-volume-slider">Volume</label>
+            <input type="range" id="media-volume-slider" class="glass-range" min="0" max="100" value="80" />
+            <span id="media-volume-val" class="slider-val">80%</span>
+          </div>
+        </div>
+
+        <!-- Tab 3: Glass -->
+        <div class="submenu-panel is-hidden" data-submenu-panel="glass">
+          <div class="popover-section">
+            <div class="section-label">Glass Style</div>
+            <div class="preset-btn-grid" id="glass-variant-grid">
+              <button type="button" class="glass-pill-btn is-selected" data-variant="frosted">Frosted Clear</button>
+              <button type="button" class="glass-pill-btn" data-variant="liquid">Liquid Glass</button>
+              <button type="button" class="glass-pill-btn" data-variant="fluid">Fluid Caustic</button>
+              <button type="button" class="glass-pill-btn" data-variant="obsidian">Obsidian</button>
+            </div>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="studio-frost-slider">Frost / Clarity</label>
+            <input type="range" id="studio-frost-slider" class="glass-range" min="0" max="100" value="52" />
+            <span id="studio-frost-val" class="slider-val">52%</span>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="studio-hue-slider">Glass Hue</label>
+            <input type="range" id="studio-hue-slider" class="hue-range" min="0" max="360" value="220" />
+            <span id="studio-hue-val" class="slider-val">220°</span>
+          </div>
+
+          <div class="hue-presets" aria-label="Hue presets">
+            <button type="button" class="hue-chip" data-hue-preset="220" style="--chip-hue: 220" title="Clear Ice"></button>
+            <button type="button" class="hue-chip" data-hue-preset="260" style="--chip-hue: 260" title="Cosmic Violet"></button>
+            <button type="button" class="hue-chip" data-hue-preset="195" style="--chip-hue: 195" title="Glacial Cyan"></button>
+            <button type="button" class="hue-chip" data-hue-preset="155" style="--chip-hue: 155" title="Aurora Mint"></button>
+            <button type="button" class="hue-chip" data-hue-preset="320" style="--chip-hue: 320" title="Nebula Rose"></button>
+            <button type="button" class="hue-chip" data-hue-preset="34" style="--chip-hue: 34" title="Solar Amber"></button>
+          </div>
+
+          <div class="popover-slider-row">
+            <label for="studio-tint-slider">Tint</label>
+            <input type="range" id="studio-tint-slider" class="glass-range" min="0" max="60" value="8" />
+            <span id="studio-tint-val" class="slider-val">8%</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Ultra-Minimal Bottom-Middle Frosted Clear Island Bar -->
+    <nav id="island-bar" class="island-bar glass-surface" aria-label="Control Island">
+      <button
+        type="button"
+        id="dock-notepad-btn"
+        class="island-minimal-btn"
+        data-toggle-window="notepad"
+        aria-pressed="false"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+        <span>Notepad</span>
+        <span class="dock-dot" aria-hidden="true"></span>
+      </button>
+
+      <button
+        type="button"
+        id="dock-browser-btn"
+        class="island-minimal-btn"
+        data-toggle-window="browser"
+        aria-pressed="false"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M2.5 12h19" />
+          <path d="M12 2.5a14.5 14.5 0 0 1 0 19a14.5 14.5 0 0 1 0-19Z" />
+        </svg>
+        <span>Browser</span>
+        <span class="dock-dot" aria-hidden="true"></span>
+      </button>
+
+      <span class="island-divider" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        id="island-submenu-btn"
+        class="island-submenu-trigger"
+        aria-expanded="false"
+        aria-controls="submenu-popover"
+        title="Visualizer, Audio &amp; Glass Controls"
+        aria-label="Open controls menu"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <circle cx="9" cy="7" r="2" fill="currentColor" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <circle cx="15" cy="12" r="2" fill="currentColor" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+          <circle cx="10" cy="17" r="2" fill="currentColor" />
+        </svg>
+        <span id="submenu-audio-dot" class="submenu-audio-dot" aria-hidden="true"></span>
+      </button>
+    </nav>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>

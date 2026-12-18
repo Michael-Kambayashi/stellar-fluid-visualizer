@@ -33,10 +33,13 @@ jobs:
       - name: Build static Pages bundle
         run: |
           rm -rf _site
-          mkdir -p _site/vendor/three
+          mkdir -p _site/vendor/three/examples
           cp -R public/. _site/
           cp -R node_modules/three/build _site/vendor/three/build
           cp -R node_modules/three/examples/jsm _site/vendor/three/examples/jsm
+          test -f _site/index.html
+          test -f _site/vendor/three/build/three.module.js
+          test -f _site/vendor/three/examples/jsm/postprocessing/EffectComposer.js
           touch _site/.nojekyll
 
       - name: Setup Pages

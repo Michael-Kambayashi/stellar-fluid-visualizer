@@ -257,18 +257,28 @@ export class ThreeStage {
     this.currentCorridorCenter = corridorCenter;
 
     const phase = isStaticMode ? timeSec * 0.52 : this.scrollPos * 0.09 + timeSec * 0.38;
-    const synthMain = corridorCenter - 0.095 + (isStaticMode ? 0.009 : 0.018) * Math.sin(phase * 0.82);
-    const synthShoulder = synthMain - 0.025;
-    const synthRightShoulder = synthMain + 0.020;
+
+    // 3 distinct left-side musical quadrants: inner high peaks, mid vocal contour, outer warm lows
+    const q1Center = corridorCenter - 0.092 + (isStaticMode ? 0.008 : 0.015) * Math.sin(phase * 0.88);
+    const q1Shoulder = q1Center + 0.017;
+    const q2Center = corridorCenter - 0.188 + (isStaticMode ? 0.010 : 0.018) * Math.cos(phase * 0.68 + 1.1);
+    const q2SubCenter = q2Center - 0.032;
+    const q3Center = corridorCenter - 0.295 + (isStaticMode ? 0.009 : 0.016) * Math.sin(phase * 0.46 + 2.3);
+    const farWingLeft = corridorCenter - 0.395;
 
     const beatCenter = corridorCenter + 0.105 + (isStaticMode ? 0.011 : 0.018) * Math.cos(phase * 0.92);
-    const flankOuterLeft = corridorCenter - 0.185;
     const flankOuterRight = corridorCenter + 0.195;
-    const farWingLeft = corridorCenter - 0.32;
     const farWingRight = corridorCenter + 0.33;
 
     const spec = audio.spectrum;
     const wave = audio.waveform;
+
+    const sampleBandSpec = (tNorm, minBin, maxBin) => {
+      if (!isPlaying || !spec) return 0;
+      const clampedT = Math.max(0, Math.min(1, tNorm));
+      const idx = Math.min(127, Math.floor(minBin + clampedT * (maxBin - minBin)));
+      return (spec[idx] || 0) * react;
+    };
 
     for (let x = 0; x < SPEC_W; x++) {
       const u = x / (SPEC_W - 1);
@@ -281,28 +291,44 @@ export class ThreeStage {
       const canyonMask = 1.0 - 0.90 * Math.exp(-(dc * dc));
       this.canyonMaskBuf[x] = canyonMask;
 
-      // 1. LEFT SIDE: Sharp concave-sided pointed synth/melody spire
-      const dMain = Math.abs(u - synthMain) / (0.022 + Math.min(0.010, high * 0.007));
-      const pointedSpire = Math.exp(-Math.pow(dMain + 0.003, 0.90));
+      // 1A. LEFT QUADRANT 1 (Inner): Sharp high-synth / treble peaks
+      const dQ1 = Math.abs(u - q1Center) / (0.021 + Math.min(0.009, high * 0.007));
+      const q1Shape = Math.exp(-Math.pow(dQ1 + 0.003, 0.90));
+      const dQ1Sh = Math.abs(u - q1Shoulder) / 0.012;
+      const q1Sh = Math.exp(-Math.pow(dQ1Sh + 0.003, 1.08)) * 0.24;
+      const q1Core = Math.min(1, q1Shape + q1Sh);
+      const q1Spec = sampleBandSpec((u - (q1Center - 0.04)) / 0.08, 62, 100);
+      const q1Drive = high * 1.38 + air * 0.32 + mid * 0.18 + q1Spec * 0.35;
+      const q1Harmonic = 0.78 + 0.22 * Math.sin(u * 78.0 + timeSec * 2.1);
+      const q1Peak = q1Core * q1Drive * q1Harmonic;
 
-      const dShL = Math.abs(u - synthShoulder) / 0.015;
-      const shoulderL = Math.exp(-Math.pow(dShL + 0.003, 1.05)) * 0.34;
+      // 1B. LEFT QUADRANT 2 (Mid): Sculpted double-crested vocal / overall sound contour
+      const dQ2a = Math.abs(u - q2Center) / (0.032 + Math.min(0.012, mid * 0.008));
+      const q2Primary = Math.exp(-Math.pow(dQ2a + 0.003, 1.08));
+      const dQ2b = Math.abs(u - q2SubCenter) / 0.024;
+      const q2Secondary = Math.exp(-Math.pow(dQ2b + 0.003, 1.15)) * 0.58;
+      const q2Core = Math.min(1, q2Primary + q2Secondary);
+      const q2Spec = sampleBandSpec((u - (q2Center - 0.07)) / 0.14, 24, 58);
+      const q2Drive = mid * 1.32 + lowMid * 0.28 + high * 0.20 + q2Spec * 0.45;
+      const q2Contour = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(u * 52.0 - timeSec * 1.7 + waveVal * 2.4));
+      const q2Vocal = q2Core * q2Drive * q2Contour;
 
-      const dShR = Math.abs(u - synthRightShoulder) / 0.013;
-      const shoulderR = Math.exp(-Math.pow(dShR + 0.003, 1.08)) * 0.28;
+      // 1C. LEFT QUADRANT 3 (Outer): Broad warm lows / bass pad swell
+      const dQ3 = Math.abs(u - q3Center) / (0.056 + Math.min(0.018, lowMid * 0.014));
+      const q3Env = Math.exp(-Math.pow(dQ3 + 0.003, 1.25));
+      const q3Spec = sampleBandSpec((u - (q3Center - 0.10)) / 0.20, 2, 22);
+      const q3Drive = lowMid * 1.18 + sub * 0.42 + q3Spec * 0.42;
+      const q3Swell = 0.58 + 0.42 * (0.5 + 0.5 * Math.sin(u * 30.0 + timeSec * 0.95 + this.scrollPos * 0.05));
+      const q3Core = q3Env * q3Swell;
+      const q3Lows = q3Core * q3Drive;
 
-      const synthDrive = high * 1.45 + mid * 0.72 + lowMid * 0.35 + specVal * 0.32;
-      const synthMountain = (pointedSpire + shoulderL + shoulderR) * synthDrive;
-
-      const dfl = Math.abs(u - flankOuterLeft) / 0.036;
-      const flankSynth =
-        Math.exp(-Math.pow(dfl + 0.003, 1.18)) * (lowMid * 0.38 + high * 0.34 + specVal * 0.22);
-
-      const dFarL = Math.abs(u - farWingLeft) / 0.095;
+      const dFarL = Math.abs(u - farWingLeft) / 0.088;
       const farSynthWing =
         Math.exp(-Math.pow(dFarL + 0.003, 1.35)) *
-        (lowMid * 0.22 + high * 0.18 + specVal * 0.12) *
+        (lowMid * 0.26 + sub * 0.18 + q3Spec * 0.12) *
         (0.45 + 0.55 * Math.sin(u * 38.0 + timeSec * 1.1));
+
+      const leftTotal = q1Peak + q2Vocal + q3Lows + farSynthWing;
 
       // 2. RIGHT SIDE: Crisp jagged electric multi-crest beat/percussion equalizer spikes
       const db = (u - beatCenter) / (0.075 + Math.min(0.024, sub * 0.015));
@@ -332,13 +358,16 @@ export class ThreeStage {
 
       const edgeTaper = Math.sin(u * Math.PI);
       const rawElev =
-        (floorRipple + (synthMountain + flankSynth + farSynthWing + beatMountain + flankBeat + farBeatWing) * canyonMask) *
+        (floorRipple + (leftTotal + beatMountain + flankBeat + farBeatWing) * canyonMask) *
         Math.pow(Math.max(0, edgeTaper), 0.18);
       const elev = Math.tanh(Math.max(0, rawElev) * 0.90);
 
-      const spireRim = Math.pow(Math.max(0.001, pointedSpire), 1.45) * Math.min(1, synthDrive * 0.85);
+      const q1Rim = Math.pow(Math.max(0.001, q1Core), 1.4) * Math.min(1, q1Drive * 0.82);
+      const q2Rim = Math.pow(Math.max(0.001, q2Core), 1.45) * Math.min(1, q2Drive * 0.78);
+      const q3Rim = Math.pow(Math.max(0.001, q3Core), 1.5) * Math.min(1, q3Drive * 0.65);
+      const leftRim = Math.min(1, q1Rim + q2Rim * 0.85 + q3Rim * 0.72);
       const beatRim = Math.pow(Math.max(0.001, jaggedShape), 1.75) * beatEnv * Math.min(1, beatDrive * 0.9);
-      const rawGlow = Math.min(1, elev * 0.76 + (spireRim * 0.48 + beatRim * 0.48) * canyonMask);
+      const rawGlow = Math.min(1, elev * 0.76 + (leftRim * 0.48 + beatRim * 0.48) * canyonMask);
 
       const warmAccent = Math.max(
         0,

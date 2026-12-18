@@ -5,19 +5,15 @@ export class IslandBar {
   constructor({
     theme,
     audioEngine,
-    starVisualizer,
-    fluxVisualizer,
+    threeStage,
     windowManager,
     videoPlayer,
-    onVisualizerModeChange,
   }) {
     this.theme = theme;
     this.audioEngine = audioEngine;
-    this.starVisualizer = starVisualizer;
-    this.fluxVisualizer = fluxVisualizer;
+    this.threeStage = threeStage;
     this.windowManager = windowManager;
     this.videoPlayer = videoPlayer;
-    this.onVisualizerModeChange = onVisualizerModeChange;
 
     this.submenuBtn = document.getElementById('island-submenu-btn');
     this.submenuPopover = document.getElementById('submenu-popover');
@@ -68,7 +64,6 @@ export class IslandBar {
       }
     });
 
-    // Switch between Visualizer | Audio | Glass tabs
     document.querySelectorAll('[data-submenu-tab]').forEach((tabBtn) => {
       tabBtn.addEventListener('click', () => {
         const target = tabBtn.dataset.submenuTab;
@@ -94,64 +89,61 @@ export class IslandBar {
   }
 
   /**
-   * Wire Visualizer tab controls (Fluid Stars vs Flux Waves + shared tuning).
+   * Wire String Theory Visualizer tab controls.
    */
   bindVisualizerTab() {
-    const formationSection = document.getElementById('star-formation-section');
+    const driftRow = document.getElementById('viz-drift-row');
 
-    document.querySelectorAll('[data-viz-mode]').forEach((btn) => {
+    document.querySelectorAll('[data-camera-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const mode = btn.dataset.vizMode;
-        document.querySelectorAll('[data-viz-mode]').forEach((b) => {
+        const mode = btn.dataset.cameraMode;
+        document.querySelectorAll('[data-camera-mode]').forEach((b) => {
           b.classList.toggle('is-selected', b === btn);
         });
-        formationSection.style.display = mode === 'stars' ? '' : 'none';
-        if (this.onVisualizerModeChange) {
-          this.onVisualizerModeChange(mode);
+        if (driftRow) {
+          driftRow.style.display = mode === 'static' ? 'none' : '';
         }
+        this.threeStage.setCameraMode(mode);
       });
     });
 
-    document.querySelectorAll('#formation-grid [data-formation]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.starVisualizer.formation = btn.dataset.formation;
-        document.querySelectorAll('#formation-grid [data-formation]').forEach((b) => {
-          b.classList.toggle('is-selected', b === btn);
-        });
-      });
+    const wavesSlider = document.getElementById('viz-waves-slider');
+    const wavesVal = document.getElementById('viz-waves-val');
+    wavesSlider.addEventListener('input', () => {
+      wavesVal.textContent = wavesSlider.value;
+      this.threeStage.setParams({ waveCount: Number(wavesSlider.value) });
     });
 
     const reactSlider = document.getElementById('viz-reactivity-slider');
     const reactVal = document.getElementById('viz-reactivity-val');
     reactSlider.addEventListener('input', () => {
       reactVal.textContent = `${reactSlider.value}%`;
-      const v = Number(reactSlider.value) / 100;
-      this.starVisualizer.reactivity = v;
-      this.fluxVisualizer.reactivity = v;
+      this.threeStage.setParams({ reactivity: Number(reactSlider.value) / 100 });
     });
 
     const flowSlider = document.getElementById('viz-flow-slider');
     const flowVal = document.getElementById('viz-flow-val');
     flowSlider.addEventListener('input', () => {
       flowVal.textContent = `${flowSlider.value}%`;
-      const v = Number(flowSlider.value) / 100;
-      this.starVisualizer.flowSpeed = v;
-      this.fluxVisualizer.flowSpeed = v;
+      this.threeStage.setParams({ flowSpeed: Number(flowSlider.value) / 100 });
     });
 
-    const twinkleSlider = document.getElementById('viz-twinkle-slider');
-    const twinkleVal = document.getElementById('viz-twinkle-val');
-    twinkleSlider.addEventListener('input', () => {
-      twinkleVal.textContent = `${twinkleSlider.value}%`;
-      const v = Number(twinkleSlider.value) / 100;
-      this.starVisualizer.twinkleIntensity = v;
-      this.fluxVisualizer.twinkleIntensity = v;
+    const bloomSlider = document.getElementById('viz-bloom-slider');
+    const bloomVal = document.getElementById('viz-bloom-val');
+    bloomSlider.addEventListener('input', () => {
+      bloomVal.textContent = `${bloomSlider.value}%`;
+      this.threeStage.setParams({ bloom: Number(bloomSlider.value) / 100 });
+    });
+
+    const driftSlider = document.getElementById('viz-drift-slider');
+    const driftVal = document.getElementById('viz-drift-val');
+    driftSlider.addEventListener('input', () => {
+      driftVal.textContent = `${driftSlider.value}%`;
+      this.threeStage.setParams({ cameraDrift: Number(driftSlider.value) / 100 });
     });
 
     document.getElementById('viz-sync-hue-toggle').addEventListener('change', (e) => {
-      const checked = e.target.checked;
-      this.starVisualizer.syncHue = checked;
-      this.fluxVisualizer.syncHue = checked;
+      this.threeStage.setParams({ syncHue: e.target.checked });
     });
   }
 
@@ -285,7 +277,7 @@ export class IslandBar {
       this.playSvg.innerHTML = snap.isPlaying
         ? '<rect x="6" y="4" width="4" height="16" rx="1" /><rect x="14" y="4" width="4" height="16" rx="1" />'
         : '<polygon points="7,4 20,12 7,20" />';
-      this.trackLabel.textContent = snap.mode === 'idle' ? 'Ambient Starlight' : snap.title;
+      this.trackLabel.textContent = snap.mode === 'idle' ? 'Ambient Void' : snap.title;
       this.submenuAudioDot.classList.toggle('is-live', snap.isPlaying);
 
       const capBtn = document.getElementById('capture-tab-audio-btn');

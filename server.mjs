@@ -8,6 +8,7 @@ import net from 'node:net';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const THREE_DIR = path.join(__dirname, 'node_modules', 'three');
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = '127.0.0.1';
 
@@ -485,14 +486,21 @@ async function handlePagePreview(rawUrl) {
 }
 
 /**
- * Serve static files inside PUBLIC_DIR safely.
+ * Serve files from a safe root directory with path traversal protection.
  */
-async function serveStatic(reqPath, res) {
-  let cleanPath = decodeURIComponent(reqPath.split('?')[0]);
-  if (cleanPath === '/') cleanPath = '/index.html';
+async function serveFromDir(baseDir, relPath, res) {
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(relPath.split('?')[0]);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
 
-  const resolved = path.resolve(PUBLIC_DIR, `.${cleanPath}`);
-  if (!resolved.startsWith(PUBLIC_DIR)) {
+  const normalized = cleanPath.replace(/^\/+/, '');
+  const resolved = path.resolve(baseDir, normalized);
+  if (resolved !== baseDir && !resolved.startsWith(`${baseDir}${path.sep}`)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -517,6 +525,17 @@ async function serveStatic(reqPath, res) {
     res.writeHead(404);
     res.end('Not found');
   }
+}
+
+/**
+ * Serve static files inside PUBLIC_DIR safely.
+ */
+async function serveStatic(reqPath, res) {
+  if (reqPath.startsWith('/vendor/three/')) {
+    return serveFromDir(THREE_DIR, reqPath.slice('/vendor/three/'.length), res);
+  }
+  const clean = reqPath === '/' ? 'index.html' : reqPath;
+  return serveFromDir(PUBLIC_DIR, clean, res);
 }
 
 const server = http.createServer(async (req, res) => {

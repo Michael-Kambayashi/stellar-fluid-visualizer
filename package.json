@@ -6,5 +6,8 @@
   "description": "Stellar Fluid Galaxy Audio Graphic Visualizer with Liquid Glass UI, draggable Notepad, and Simulated macOS Browser",
   "scripts": {
     "start": "node server.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

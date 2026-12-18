@@ -1,0 +1,1220 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+const SPEC_W = 160;
+const HIST_ROWS = 240;
+const MAX_ROWS = 220;
+const FILAMENT_COLS = 320;
+const WIDTH_SPAN = 64;
+const MACRO_BLUR_RADIUS = 7;
+
+/**
+ * Shared GLSL noise & hue-rotation utilities.
+ */
+const GLSL_COMMON = /* glsl */ `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm4(vec2 p) {
+    float v = 0.0;
+    float amp = 0.5;
+    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += amp * noise2D(p);
+      p = rot * p * 2.04 + vec2(17.1, 31.7);
+      amp *= 0.5;
+    }
+    return v;
+  }
+
+  vec3 rotateHue(vec3 col, float angleRad) {
+    const vec3 k = vec3(0.57735026919);
+    float cosAngle = cos(angleRad);
+    return col * cosAngle + cross(k, col) * sin(angleRad) + k * dot(k, col) * (1.0 - cosAngle);
+  }
+`;
+
+/**
+ * Post-processing chromatic edge dispersion + top/bottom darkness vignette.
+ */
+const ChromaticVignetteShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uDispersion: { value: 0.0022 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uDispersion;
+    varying vec2 vUv;
+
+    void main() {
+      vec2 centered = vUv - 0.5;
+      float r2 = dot(centered, centered);
+      vec2 offset = centered * (uDispersion * (0.45 + r2 * 3.0));
+
+      float r = texture2D(tDiffuse, vUv + offset).r;
+      float g = texture2D(tDiffuse, vUv).g;
+      float b = texture2D(tDiffuse, vUv - offset).b;
+      vec3 col = vec3(r, g, b);
+
+      float vMask = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
+      float hMask = smoothstep(1.3, 0.35, length(centered));
+      col *= mix(0.62, 1.0, vMask) * mix(0.75, 1.0, hMask);
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `,
+};
+
+/**
+ * Three.js WebGL2 "String Theory" Audio Visualizer.
+ * Supports both:
+ *  - 'moving': blazing 60fps live equalizer ridge at the distant horizon with frozen terrain
+ *    slices peeling off and dimming steeply into dark shadowed slate-teal hills
+ *  - 'static': stationary eye-level 0:50–1:02 smoky horizon ribbon with broad general-shape
+ *    volumetric diagonal god rays scattered through layered atmospheric fog & dark ink tendrils
+ * Pure horizontal string contours (zero vertical Y-axis connector lines).
+ */
+export class ThreeStage {
+  constructor(canvas, getGlassHue) {
+    this.canvas = canvas;
+    this.getGlassHue = getGlassHue;
+
+    this.cameraMode = 'moving'; // 'moving' | 'static'
+    this.waveCount = 160;
+    this.reactivity = 1.15;
+    this.flowSpeed = 1.0;
+    this.lightPower = 1.05;
+    this.cameraDrift = 1.0;
+    this.syncHue = false;
+
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+
+    // Conveyor, canyon centerline & static/moving blend state
+    this.playElapsed = 0;
+    this.flySpeed = 0;
+    this.smokeMorph = 1.0;
+    this.staticMorph = 0.0;
+    this.musicGlow = 0.0;
+    this.scrollPos = 0;
+    this.writtenRow = 0;
+    this.staticWriteAccum = 0;
+    this.camCorridorX = 0.5;
+    this.lookCorridorX = 0.5;
+    this.currentCorridorCenter = 0.5;
+    this.rowCorridorX = new Float32Array(HIST_ROWS).fill(0.5);
+
+    this.initRenderer();
+    this.initAudioTexture();
+    this.initBacklitSky();
+    this.initLiveEqualizer();
+    this.initFilaments();
+    this.initDarkSmoke();
+    this.initPostProcessing();
+    this.bindEvents();
+  }
+
+  /**
+   * Initialize WebGLRenderer, scene, and perspective camera.
+   */
+  initRenderer() {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setSize(this.width, this.height, false);
+    this.renderer.setClearColor(0x000102, 1);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x000102);
+
+    this.camera = new THREE.PerspectiveCamera(45, this.width / this.height, 0.1, 140);
+    this.camera.position.set(0, 2.0, 14.5);
+    this.camera.lookAt(0, 0.65, -15.0);
+  }
+
+  /**
+   * Create frozen history DataTexture (128x240 RGBA) plus live 60fps 128x1 RGBA
+   * profile texture storing raw elevation (R), crest glow (G), wide-blurred macro
+   * silhouette (B) for general-shape volumetric god rays, and warm accent (A).
+   */
+  initAudioTexture() {
+    this.audioBytes = new Uint8Array(SPEC_W * HIST_ROWS * 4);
+    this.audioTexture = new THREE.DataTexture(
+      this.audioBytes,
+      SPEC_W,
+      HIST_ROWS,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType
+    );
+    this.audioTexture.wrapS = THREE.ClampToEdgeWrapping;
+    this.audioTexture.wrapT = THREE.RepeatWrapping;
+    this.audioTexture.magFilter = THREE.LinearFilter;
+    this.audioTexture.minFilter = THREE.LinearFilter;
+
+    // Reusable scratch buffers to avoid per-frame allocations
+    this.liveElev = new Float32Array(SPEC_W);
+    this.liveGlow = new Float32Array(SPEC_W);
+    this.liveWarm = new Float32Array(SPEC_W);
+    this.canyonMaskBuf = new Float32Array(SPEC_W);
+    this.macroTmp = new Float32Array(SPEC_W);
+    this.liveMacroElev = new Float32Array(SPEC_W);
+
+    this.liveProfileBytes = new Uint8Array(SPEC_W * 4);
+    this.liveProfileTexture = new THREE.DataTexture(
+      this.liveProfileBytes,
+      SPEC_W,
+      1,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType
+    );
+    this.liveProfileTexture.wrapS = THREE.ClampToEdgeWrapping;
+    this.liveProfileTexture.wrapT = THREE.ClampToEdgeWrapping;
+    this.liveProfileTexture.magFilter = THREE.LinearFilter;
+    this.liveProfileTexture.minFilter = THREE.LinearFilter;
+
+    // Seed initial history rows with subtle sculpted dark canyon foothills along left/right flanks
+    for (let r = 0; r < HIST_ROWS; r++) {
+      this.rowCorridorX[r] = 0.5;
+      for (let x = 0; x < SPEC_W; x++) {
+        const u = x / (SPEC_W - 1);
+        const dc = (u - 0.5) / 0.050;
+        const canyonMask = 1.0 - 0.90 * Math.exp(-(dc * dc));
+        const ridgeWave = Math.pow(0.5 + 0.5 * Math.sin(r * 0.18 + u * 28.0), 1.6);
+        const ripple =
+          0.06 +
+          0.14 * ridgeWave * Math.sin(u * Math.PI) * canyonMask;
+        const secondary =
+          0.05 * Math.pow(0.5 + 0.5 * Math.cos(r * 0.11 - u * 42.0), 1.8) * canyonMask;
+        const val = Math.max(0.012, Math.min(0.28, (ripple * 0.55 + secondary) * (0.28 + 0.72 * canyonMask)));
+        const idx = (r * SPEC_W + x) * 4;
+        this.audioBytes[idx] = Math.round(val * 255);
+        this.audioBytes[idx + 1] = Math.round(val * 145);
+        this.audioBytes[idx + 2] = 0;
+        this.audioBytes[idx + 3] = 255;
+      }
+    }
+    this.audioTexture.needsUpdate = true;
+    this.liveProfileTexture.needsUpdate = true;
+  }
+
+  /**
+   * Compute live 60fps equalizer profile (sharp pointed left synth spire, narrow center
+   * canyon gap, jagged right beat/percussion oscillations) plus 2-pass wide Gaussian-like
+   * macro silhouette blur for smooth general-shape diagonal god rays.
+   */
+  computeLiveProfile(timeSec, audio, isStaticMode) {
+    const react = this.reactivity;
+    const isPlaying = Boolean(audio.isPlaying);
+
+    // Ultra-subtle idle resting line until music begins illuminating the scene
+    const idlePulse = isPlaying ? 0 : 0.02 + 0.01 * Math.sin(timeSec * 0.9);
+    const idleBeat = isPlaying ? 0 : 0.015 + 0.008 * Math.sin(timeSec * 1.4 + 0.9);
+
+    const sub = isPlaying ? (audio.subKick || 0) * react : idleBeat;
+    const lowMid = isPlaying ? (audio.lowMid || 0) * react : idlePulse * 0.65;
+    const mid = isPlaying ? (audio.midVocal || 0) * react : idlePulse * 0.85;
+    const high = isPlaying ? (audio.highSynth || 0) * react : idlePulse * 1.05;
+    const air = isPlaying ? (audio.airSpark || 0) * react : idleBeat * 0.7;
+    const kickHit = isPlaying ? (audio.kickHit || 0) * react : idleBeat * 0.55;
+    const snareHit = isPlaying ? (audio.snareHit || 0) * react : idleBeat * 0.35;
+
+    const corridorCenter = isStaticMode
+      ? 0.5
+      : 0.5 + 0.012 * Math.sin(this.scrollPos * 0.042 + timeSec * 0.08);
+    this.currentCorridorCenter = corridorCenter;
+
+    const phase = isStaticMode ? timeSec * 0.52 : this.scrollPos * 0.09 + timeSec * 0.38;
+    const synthMain = corridorCenter - 0.095 + (isStaticMode ? 0.009 : 0.018) * Math.sin(phase * 0.82);
+    const synthShoulder = synthMain - 0.025;
+    const synthRightShoulder = synthMain + 0.020;
+
+    const beatCenter = corridorCenter + 0.105 + (isStaticMode ? 0.011 : 0.018) * Math.cos(phase * 0.92);
+    const flankOuterLeft = corridorCenter - 0.185;
+    const flankOuterRight = corridorCenter + 0.195;
+    const farWingLeft = corridorCenter - 0.32;
+    const farWingRight = corridorCenter + 0.33;
+
+    const spec = audio.spectrum;
+    const wave = audio.waveform;
+
+    for (let x = 0; x < SPEC_W; x++) {
+      const u = x / (SPEC_W - 1);
+      const audioIdx = Math.min(127, Math.floor(u * 128));
+      const specVal = isPlaying ? (spec ? spec[audioIdx] || 0 : 0) * react : 0;
+      const waveVal = isPlaying ? (wave ? wave[audioIdx] || 0 : 0) : Math.sin(u * 46.0 + timeSec * 1.4) * 0.06;
+
+      // Narrow serene central canyon gap (scaled for WIDTH_SPAN = 64)
+      const dc = (u - corridorCenter) / 0.050;
+      const canyonMask = 1.0 - 0.90 * Math.exp(-(dc * dc));
+      this.canyonMaskBuf[x] = canyonMask;
+
+      // 1. LEFT SIDE: Sharp concave-sided pointed synth/melody spire
+      const dMain = Math.abs(u - synthMain) / (0.022 + Math.min(0.010, high * 0.007));
+      const pointedSpire = Math.exp(-Math.pow(dMain + 0.003, 0.90));
+
+      const dShL = Math.abs(u - synthShoulder) / 0.015;
+      const shoulderL = Math.exp(-Math.pow(dShL + 0.003, 1.05)) * 0.34;
+
+      const dShR = Math.abs(u - synthRightShoulder) / 0.013;
+      const shoulderR = Math.exp(-Math.pow(dShR + 0.003, 1.08)) * 0.28;
+
+      const synthDrive = high * 1.45 + mid * 0.72 + lowMid * 0.35 + specVal * 0.32;
+      const synthMountain = (pointedSpire + shoulderL + shoulderR) * synthDrive;
+
+      const dfl = Math.abs(u - flankOuterLeft) / 0.036;
+      const flankSynth =
+        Math.exp(-Math.pow(dfl + 0.003, 1.18)) * (lowMid * 0.38 + high * 0.34 + specVal * 0.22);
+
+      const dFarL = Math.abs(u - farWingLeft) / 0.095;
+      const farSynthWing =
+        Math.exp(-Math.pow(dFarL + 0.003, 1.35)) *
+        (lowMid * 0.22 + high * 0.18 + specVal * 0.12) *
+        (0.45 + 0.55 * Math.sin(u * 38.0 + timeSec * 1.1));
+
+      // 2. RIGHT SIDE: Crisp jagged electric multi-crest beat/percussion equalizer spikes
+      const db = (u - beatCenter) / (0.075 + Math.min(0.024, sub * 0.015));
+      const beatEnv = Math.exp(-(db * db));
+      const oscA = Math.abs((((u * 53.0 + timeSec * 1.9 + this.scrollPos * 0.11) % 2.0) + 2.0) % 2.0 - 1.0);
+      const oscB = 0.5 + 0.5 * Math.sin(u * 145.0 - timeSec * 5.6 - this.scrollPos * 0.32 + waveVal * 3.0);
+      const oscC = Math.abs((((u * 96.0 - timeSec * 2.8) % 2.0) + 2.0) % 2.0 - 1.0);
+      const jaggedShape = Math.pow(Math.max(0.001, oscA * 0.44 + oscB * 0.34 + oscC * 0.22), 1.45);
+      const beatDrive = sub * 0.72 + kickHit * 0.82 + snareHit * 0.62 + air * 0.48 + specVal * 0.2;
+      const beatMountain = beatEnv * beatDrive * (0.14 + jaggedShape * 1.26);
+
+      const dfr = Math.abs(u - flankOuterRight) / 0.048;
+      const flankBeat =
+        Math.exp(-Math.pow(dfr + 0.002, 1.28)) *
+        (sub * 0.36 + snareHit * 0.42 + air * 0.38) *
+        (0.32 + oscB * 0.78);
+
+      const dFarR = Math.abs(u - farWingRight) / 0.105;
+      const farBeatWing =
+        Math.exp(-Math.pow(dFarR + 0.002, 1.35)) *
+        (sub * 0.22 + air * 0.18 + snareHit * 0.16) *
+        (0.40 + 0.60 * oscB);
+
+      const floorRipple = isStaticMode
+        ? 0.005
+        : 0.012 + 0.005 * Math.sin(u * 26.0 + timeSec * 0.6);
+
+      const edgeTaper = Math.sin(u * Math.PI);
+      const rawElev =
+        (floorRipple + (synthMountain + flankSynth + farSynthWing + beatMountain + flankBeat + farBeatWing) * canyonMask) *
+        Math.pow(Math.max(0, edgeTaper), 0.18);
+      const elev = Math.tanh(Math.max(0, rawElev) * 0.90);
+
+      const spireRim = Math.pow(Math.max(0.001, pointedSpire), 1.45) * Math.min(1, synthDrive * 0.85);
+      const beatRim = Math.pow(Math.max(0.001, jaggedShape), 1.75) * beatEnv * Math.min(1, beatDrive * 0.9);
+      const rawGlow = Math.min(1, elev * 0.76 + (spireRim * 0.48 + beatRim * 0.48) * canyonMask);
+
+      const warmAccent = Math.max(
+        0,
+        Math.min(1, canyonMask * (sub + kickHit - 0.32) * 1.1 * beatEnv * jaggedShape)
+      );
+
+      this.liveElev[x] = elev;
+      this.liveGlow[x] = rawGlow;
+      this.liveWarm[x] = warmAccent;
+    }
+
+    // 2-pass wide triangular horizontal blur -> smooth general-shape macro silhouette
+    const R = MACRO_BLUR_RADIUS;
+    for (let x = 0; x < SPEC_W; x++) {
+      let sum = 0;
+      let wSum = 0;
+      for (let k = -R; k <= R; k++) {
+        const sx = Math.max(0, Math.min(SPEC_W - 1, x + k));
+        const w = R + 1 - Math.abs(k);
+        sum += this.liveElev[sx] * w;
+        wSum += w;
+      }
+      this.macroTmp[x] = sum / wSum;
+    }
+    for (let x = 0; x < SPEC_W; x++) {
+      let sum = 0;
+      let wSum = 0;
+      for (let k = -R; k <= R; k++) {
+        const sx = Math.max(0, Math.min(SPEC_W - 1, x + k));
+        const w = R + 1 - Math.abs(k);
+        sum += this.macroTmp[sx] * w;
+        wSum += w;
+      }
+      // Preserve the center canyon V-shadow gap so diagonal shafts separate cleanly
+      this.liveMacroElev[x] = (sum / wSum) * (0.15 + 0.85 * this.canyonMaskBuf[x]);
+    }
+
+    for (let x = 0; x < SPEC_W; x++) {
+      const idx = x * 4;
+      this.liveProfileBytes[idx] = Math.round(this.liveElev[x] * 255);
+      this.liveProfileBytes[idx + 1] = Math.round(this.liveGlow[x] * 255);
+      this.liveProfileBytes[idx + 2] = Math.round(Math.min(1, this.liveMacroElev[x] * 2.45) * 255);
+      this.liveProfileBytes[idx + 3] = Math.round(this.liveWarm[x] * 255);
+    }
+    this.liveProfileTexture.needsUpdate = true;
+  }
+
+  /**
+   * Freeze the current live equalizer profile into one history terrain slice row.
+   */
+  snapshotLiveToHistoryRow(rowIdx) {
+    const rMod = ((rowIdx % HIST_ROWS) + HIST_ROWS) % HIST_ROWS;
+    const rowOffset = rMod * SPEC_W * 4;
+    this.rowCorridorX[rMod] = this.currentCorridorCenter;
+
+    for (let x = 0; x < SPEC_W; x++) {
+      const idx = rowOffset + x * 4;
+      this.audioBytes[idx] = Math.round(this.liveElev[x] * 255);
+      this.audioBytes[idx + 1] = Math.round(this.liveGlow[x] * 255);
+      this.audioBytes[idx + 2] = Math.round(this.liveWarm[x] * 255);
+      this.audioBytes[idx + 3] = 255;
+    }
+    this.audioTexture.needsUpdate = true;
+  }
+
+  /**
+   * Layer A: Volumetric Atmospheric Fog & Pixel-Aligned General-Shape Diagonal God Rays.
+   * Samples the wide-blurred macro silhouette (uLiveProfileTex.b) so shafts reflect ONLY
+   * the broad shape of the left spire and right wave mound — zero per-wireframe streaks.
+   */
+  initBacklitSky() {
+    const geo = new THREE.PlaneGeometry(160, 72, 1, 1);
+    this.skyUniforms = {
+      uTime: { value: 0 },
+      uLiveProfileTex: { value: this.liveProfileTexture },
+      uCamPos: { value: new THREE.Vector3(0, 2.0, 14.5) },
+      uWaveZ: { value: -25.0 },
+      uWaveAmp: { value: 5.2 },
+      uStaticMorph: { value: 0.0 },
+      uSmokeMorph: { value: 1.0 },
+      uMusicGlow: { value: 0.0 },
+      uLightPower: { value: this.lightPower },
+      uEnergy: { value: 0.0 },
+      uHueShift: { value: 0 },
+      uSyncHue: { value: 0 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.skyUniforms,
+      transparent: false,
+      depthWrite: false,
+      depthTest: false,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = worldPos.xyz;
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform sampler2D uLiveProfileTex;
+        uniform vec3 uCamPos;
+        uniform float uWaveZ;
+        uniform float uWaveAmp;
+        uniform float uStaticMorph;
+        uniform float uSmokeMorph;
+        uniform float uMusicGlow;
+        uniform float uLightPower;
+        uniform float uEnergy;
+        uniform float uHueShift;
+        uniform float uSyncHue;
+        varying vec3 vWorldPos;
+
+        ${GLSL_COMMON}
+
+        void main() {
+          // Exact ray-plane projection onto the live wave plane z = uWaveZ
+          vec3 ray = vWorldPos - uCamPos;
+          float denom = ray.z + (abs(ray.z) < 0.0001 ? -0.0001 : 0.0);
+          float tPlane = (uWaveZ - uCamPos.z) / denom;
+          vec3 hit = uCamPos + ray * tPlane;
+          float uWave = hit.x / 64.0 + 0.5;
+          float hWave = hit.y / max(0.5, uWaveAmp);
+
+          // Multi-octave domain-warped animated volumetric fog
+          vec2 fogUv = vec2(uWave * 5.2, hWave * 1.65);
+          vec2 curl = vec2(
+            fbm4(fogUv * 1.15 + vec2(uTime * 0.032, 2.3)),
+            fbm4(fogUv * 1.15 + vec2(5.7, -uTime * 0.025))
+          );
+          float fogTex = fbm4(fogUv * 1.45 + curl * 0.9 - vec2(uTime * 0.03, 0.0));
+
+          float dStatic = (hWave - 0.18) * 0.62;
+          float fogBandStatic = exp(-(dStatic * dStatic));
+          float dMoving = (hWave - 0.04) * 1.85;
+          float fogBandMoving = exp(-(dMoving * dMoving));
+          float fogBand = mix(fogBandMoving, fogBandStatic, max(uStaticMorph, uSmokeMorph * 0.72));
+
+          // 16-tap world-space ~33-50 deg diagonal general-shape god-ray fan from macro silhouette
+          float aspectScale = max(0.5, uWaveAmp) / 64.0;
+          float hAbove = max(0.0, hWave + 0.05);
+          float leftRay = 0.0;
+          float rightRay = 0.0;
+          for (int i = 0; i < 16; i++) {
+            float frac = (float(i) + 0.5) / 16.0;
+            float slope = mix(0.85, 1.55, frac) * aspectScale;
+            float weight = exp(-hAbove * (0.34 + frac * 0.22)) / 16.0;
+
+            float uL = uWave + hAbove * slope;
+            float inL = smoothstep(0.02, 0.07, uL) * smoothstep(0.495, 0.46, uL);
+            float macroL = texture2D(uLiveProfileTex, vec2(clamp(uL, 0.0, 1.0), 0.5)).b;
+            leftRay += smoothstep(0.04, 0.55, macroL) * inL * weight;
+
+            float uR = uWave - hAbove * slope;
+            float inR = smoothstep(0.505, 0.54, uR) * smoothstep(0.98, 0.93, uR);
+            float macroR = texture2D(uLiveProfileTex, vec2(clamp(uR, 0.0, 1.0), 0.5)).b;
+            rightRay += smoothstep(0.04, 0.55, macroR) * inR * weight;
+          }
+          float aboveMask = smoothstep(-0.22, 0.16, hWave) * smoothstep(3.1, 1.05, hWave);
+          float godRays = (leftRay + rightRay) * aboveMask;
+
+          // Immediate soft backlit crest halo + downward scattered fog glow (safe d*d, zero NaN)
+          float uClamp = clamp(uWave, 0.0, 1.0);
+          float localMacro = texture2D(uLiveProfileTex, vec2(uClamp, 0.5)).b *
+            smoothstep(0.0, 0.03, uWave) * smoothstep(1.0, 0.97, uWave);
+          float dCrest = (hWave - localMacro * 0.28) * 2.2;
+          float crestHalo = localMacro * exp(-(dCrest * dCrest));
+          float underFogGlow = localMacro * smoothstep(0.10, -0.05, hWave) * exp(-max(0.0, -hWave) * 1.45) * 0.52;
+
+          // Almost pitch black when idle; subtle deep atmospheric mist ONLY once music illuminates the scene
+          float staticPresence = max(uStaticMorph, uSmokeMorph * 0.65);
+          float ambientMist = fogBand * (0.09 + 0.20 * fogTex) * mix(0.16, 0.58, staticPresence) * uMusicGlow;
+          float energyLift = 0.68 + uEnergy * 0.55;
+          float litShafts =
+            (godRays * mix(0.68, 1.32, uStaticMorph) +
+             crestHalo * mix(0.42, 0.58, uStaticMorph) +
+             underFogGlow * mix(0.18, 0.44, uStaticMorph)) *
+            (0.58 + 0.58 * fogTex) * uLightPower * energyLift * uMusicGlow;
+
+          vec3 bgVoid = vec3(0.001, 0.0025, 0.004);
+          vec3 fogSlate = vec3(0.08, 0.22, 0.31);
+          vec3 shaftIce = vec3(0.42, 0.68, 0.82);
+          vec3 shaftColor = mix(fogSlate, shaftIce, clamp(litShafts * 0.72, 0.0, 1.0));
+
+          if (uSyncHue > 0.5) {
+            fogSlate = rotateHue(fogSlate, uHueShift);
+            shaftColor = rotateHue(shaftColor, uHueShift);
+          }
+
+          vec3 col = bgVoid + fogSlate * ambientMist + shaftColor * litShafts * mix(0.46, 0.66, staticPresence);
+
+          float vertVig = smoothstep(3.0, 1.25, abs(hWave));
+          col = mix(bgVoid, col, 0.12 + 0.88 * vertVig);
+
+          // Hue-preserving soft-knee shoulder below bloom threshold (0.78)
+          float maxC = max(col.r, max(col.g, col.b));
+          float targetMax = 0.62 * (maxC / (maxC + 0.42));
+          col *= (maxC > 0.0001) ? (targetMax / maxC) : 1.0;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    this.skyMesh = new THREE.Mesh(geo, mat);
+    this.skyMesh.position.set(0, 0, -26.5);
+    this.skyMesh.renderOrder = 0;
+    this.scene.add(this.skyMesh);
+  }
+
+  /**
+   * Layer B: Dedicated blazing 60fps live equalizer crest at the horizon / front.
+   * Pure horizontal lines (core + ultra-tight ±0.022 companion glow lines, ZERO vertical lines).
+   */
+  initLiveEqualizer() {
+    const cols = FILAMENT_COLS;
+    const passes = [0.0, 1.0, -1.0, 2.2, -2.2];
+    const vertCount = passes.length * cols;
+
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const passAttrs = new Float32Array(vertCount);
+    const indices = [];
+
+    for (let p = 0; p < passes.length; p++) {
+      for (let c = 0; c < cols; c++) {
+        const u = c / (cols - 1);
+        const idx = p * cols + c;
+
+        positions[idx * 3] = (u - 0.5) * WIDTH_SPAN;
+        positions[idx * 3 + 1] = 0;
+        positions[idx * 3 + 2] = 0;
+
+        uvs[idx * 2] = u;
+        uvs[idx * 2 + 1] = 0.5;
+        passAttrs[idx] = passes[p];
+      }
+      for (let c = 0; c < cols - 1; c++) {
+        const idx = p * cols + c;
+        indices.push(idx, idx + 1);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aUv', new THREE.BufferAttribute(uvs, 2));
+    geo.setAttribute('aPass', new THREE.BufferAttribute(passAttrs, 1));
+    geo.setIndex(indices);
+
+    this.liveEqualizerUniforms = {
+      uLiveProfileTex: { value: this.liveProfileTexture },
+      uStaticMorph: { value: 0.0 },
+      uMusicGlow: { value: 0.0 },
+      uWaveZ: { value: -25.0 },
+      uWaveAmp: { value: 5.2 },
+      uHueShift: { value: 0 },
+      uSyncHue: { value: 0 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.liveEqualizerUniforms,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.NormalBlending,
+      vertexShader: /* glsl */ `
+        attribute vec2 aUv;
+        attribute float aPass;
+
+        uniform sampler2D uLiveProfileTex;
+        uniform float uWaveZ;
+        uniform float uWaveAmp;
+
+        varying float vElev;
+        varying float vGlow;
+        varying float vWarm;
+        varying float vPass;
+        varying float vEdge;
+
+        void main() {
+          float u = aUv.x;
+          vec4 sampleData = texture2D(uLiveProfileTex, vec2(u, 0.5));
+          float elev = sampleData.r;
+          float glow = sampleData.g;
+          float warm = sampleData.a;
+
+          float edgeFade = smoothstep(0.0, 0.015, u) * smoothstep(1.0, 0.985, u);
+          vec3 pos = position;
+          pos.y = elev * uWaveAmp * edgeFade + aPass * 0.026;
+          pos.z = uWaveZ;
+
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+
+          vElev = elev;
+          vGlow = glow;
+          vWarm = warm;
+          vPass = aPass;
+          vEdge = edgeFade;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uMusicGlow;
+        uniform float uHueShift;
+        uniform float uSyncHue;
+
+        varying float vElev;
+        varying float vGlow;
+        varying float vWarm;
+        varying float vPass;
+        varying float vEdge;
+
+        ${GLSL_COMMON}
+
+        void main() {
+          float crestMix = clamp(vElev * 1.15 + vGlow * 0.55, 0.0, 1.0);
+          vec3 col;
+          float alpha;
+
+          if (abs(vPass) < 0.5) {
+            // Blazing razor-crisp core equalizer line triggering silky bloom aura
+            vec3 baseLine = vec3(0.78, 1.12, 1.28);
+            vec3 hotWhite = vec3(1.65, 1.92, 2.20);
+            col = mix(baseLine, hotWhite, smoothstep(0.05, 0.65, crestMix));
+            col = mix(col, vec3(1.75, 1.48, 1.12), vWarm * 0.08);
+            alpha = mix(0.92, 1.0, smoothstep(0.04, 0.4, crestMix)) * vEdge;
+          } else if (abs(vPass) < 1.5) {
+            // Tight luminous inner ice-cyan halo
+            col = vec3(0.65, 1.05, 1.25);
+            alpha = (0.28 + 0.42 * vElev) * vEdge;
+          } else {
+            // Soft outer cyan halo
+            col = vec3(0.32, 0.72, 0.90);
+            alpha = (0.12 + 0.24 * vElev) * vEdge;
+          }
+
+          if (uSyncHue > 0.5) {
+            col = rotateHue(col, uHueShift);
+          }
+
+          col *= mix(0.45, 1.0, uMusicGlow);
+          alpha *= mix(0.28, 1.0, uMusicGlow);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    this.liveEqualizerMesh = new THREE.LineSegments(geo, mat);
+    this.liveEqualizerMesh.renderOrder = 2;
+    this.scene.add(this.liveEqualizerMesh);
+  }
+
+  /**
+   * Layer C: Pure Horizontal Frozen String Theory Contours (NO vertical Y-axis lines).
+   * In Moving mode: dims steeply away from the blazing horizon into dark shadowed slate-teal hills.
+   * In Static mode: limits visibility to ~10-14 crisp nested echo strands behind the live equalizer.
+   */
+  initFilaments() {
+    const rows = MAX_ROWS;
+    const cols = FILAMENT_COLS;
+
+    const vertCount = rows * cols;
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const rowAttrs = new Float32Array(vertCount);
+    const indices = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const u = c / (cols - 1);
+        const idx = r * cols + c;
+
+        positions[idx * 3] = (u - 0.5) * WIDTH_SPAN;
+        positions[idx * 3 + 1] = 0;
+        positions[idx * 3 + 2] = 0;
+
+        uvs[idx * 2] = u;
+        uvs[idx * 2 + 1] = r / (rows - 1);
+        rowAttrs[idx] = r;
+      }
+    }
+
+    // Horizontal contour segments ONLY (r = 0 far horizon -> r = rows-1 near camera)
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols - 1; c++) {
+        const idx = r * cols + c;
+        indices.push(idx, idx + 1);
+      }
+    }
+
+    const baseGeo = new THREE.BufferGeometry();
+    baseGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    baseGeo.setAttribute('aUv', new THREE.BufferAttribute(uvs, 2));
+    baseGeo.setAttribute('aRow', new THREE.BufferAttribute(rowAttrs, 1));
+    baseGeo.setIndex(indices);
+
+    this.filamentUniforms = {
+      uAudioTex: { value: this.audioTexture },
+      uHeadRow: { value: 0 },
+      uSubRow: { value: 0 },
+      uRows: { value: this.waveCount },
+      uHistRows: { value: HIST_ROWS },
+      uTime: { value: 0 },
+      uSmokeMorph: { value: 1.0 },
+      uStaticMorph: { value: 0.0 },
+      uMusicGlow: { value: 0.0 },
+      uWaveAmp: { value: 5.2 },
+      uHueShift: { value: 0 },
+      uSyncHue: { value: 0 },
+    };
+
+    const vertexShader = /* glsl */ `
+      attribute vec2 aUv;
+      attribute float aRow;
+
+      uniform sampler2D uAudioTex;
+      uniform float uHeadRow;
+      uniform float uSubRow;
+      uniform float uRows;
+      uniform float uHistRows;
+      uniform float uTime;
+      uniform float uSmokeMorph;
+      uniform float uStaticMorph;
+      uniform float uWaveAmp;
+
+      varying float vElev;
+      varying float vGlow;
+      varying float vWarm;
+      varying float vCont;
+      varying float vRow;
+      varying float vDist;
+      varying float vEdge;
+
+      ${GLSL_COMMON}
+
+      void main() {
+        vec3 pos = position;
+        float u = aUv.x;
+
+        float rowCont = (aRow + uSubRow) / max(1.0, uRows - 1.0);
+        // Moving sweeps from horizon z=-25 toward camera z=+13.5; Static stacks delicate echoes behind z=-12.7
+        float movingZ = -25.0 + rowCont * 38.5;
+        float staticZ = -12.7 - aRow * 0.28;
+        pos.z = mix(movingZ, staticZ, uStaticMorph);
+
+        float histStep = mix(aRow, aRow * 0.72, uStaticMorph);
+        float histV = fract((uHeadRow - histStep + 0.5) / uHistRows);
+        vec3 baked = texture2D(uAudioTex, vec2(u, histV)).rgb;
+        float elev = baked.r;
+        float glow = baked.g;
+        float warm = baked.b;
+
+        float wispMotion =
+          (fbm4(vec2(u * 5.0 + uTime * 0.16, rowCont * 4.0 - uTime * 0.12)) - 0.5) *
+          uSmokeMorph * (1.0 - smoothstep(0.18, 0.72, glow));
+        pos.y += wispMotion * 0.35;
+        pos.x += wispMotion * 0.55;
+
+        float edgeFade = smoothstep(0.0, 0.015, u) * smoothstep(1.0, 0.985, u);
+        pos.y += elev * uWaveAmp * edgeFade;
+
+        vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+
+        vElev = elev;
+        vGlow = glow;
+        vWarm = warm;
+        vCont = rowCont;
+        vRow = aRow;
+        vDist = -mvPos.z;
+        vEdge = edgeFade;
+      }
+    `;
+
+    const fragmentShader = /* glsl */ `
+      uniform float uStaticMorph;
+      uniform float uMusicGlow;
+      uniform float uHueShift;
+      uniform float uSyncHue;
+
+      varying float vElev;
+      varying float vGlow;
+      varying float vWarm;
+      varying float vCont;
+      varying float vRow;
+      varying float vDist;
+      varying float vEdge;
+
+      ${GLSL_COMMON}
+
+      void main() {
+        // Moving mode: bright only at the horizon, clearly readable shadowed slate-teal hills to bottom edge
+        float horizDecay = exp(-vCont * 6.5);
+        float hillDecay = exp(-vCont * 0.72);
+        float ridgeMask = smoothstep(0.05, 0.70, vElev);
+
+        vec3 deepTrough = vec3(0.035, 0.095, 0.13);
+        vec3 dimSlate = vec3(0.22, 0.44, 0.54);
+        vec3 nearMuted = vec3(0.19, 0.29, 0.30);
+        vec3 horizonIce = vec3(0.76, 1.02, 1.18);
+
+        vec3 frozenCol = mix(deepTrough, dimSlate, ridgeMask * (0.45 + 0.55 * hillDecay));
+        frozenCol = mix(frozenCol, nearMuted, smoothstep(0.60, 0.96, vCont) * ridgeMask * 0.42);
+        frozenCol = mix(
+          frozenCol,
+          horizonIce,
+          horizDecay * (0.30 + 0.70 * clamp(vElev * 1.15 + vGlow * 0.45, 0.0, 1.0))
+        );
+        // Keep non-horizon rows safely below bloom threshold (0.78)
+        float nonHorizonCap = mix(0.72, 1.35, horizDecay);
+        frozenCol = min(frozenCol, vec3(nonHorizonCap));
+
+        float nearFade = smoothstep(1.0, 0.93, vCont);
+        float distFade = smoothstep(0.6, 2.4, vDist);
+        float movingAlpha =
+          ((0.18 + 0.50 * ridgeMask) * (0.55 + 0.45 * hillDecay) + horizDecay * (0.28 + 0.44 * ridgeMask)) *
+          nearFade * distFade;
+
+        // Static mode: crisp nested echo strands below bloom threshold
+        float staticRowMask = exp(-vRow * 0.19) * (1.0 - smoothstep(14.0, 22.0, vRow));
+        vec3 staticCol = mix(
+          vec3(0.12, 0.30, 0.40),
+          vec3(0.50, 0.78, 0.92),
+          smoothstep(0.04, 0.65, vElev + vGlow * 0.35)
+        );
+        float staticAlpha = (0.24 + 0.70 * smoothstep(0.03, 0.62, vElev)) * staticRowMask;
+
+        vec3 col = mix(frozenCol, staticCol, uStaticMorph);
+        float alpha = mix(movingAlpha, staticAlpha, uStaticMorph) * vEdge;
+
+        if (uSyncHue > 0.5) {
+          col = rotateHue(col, uHueShift);
+        }
+
+        alpha *= mix(0.18, 1.0, uMusicGlow);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.filamentUniforms,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.NormalBlending,
+      vertexShader,
+      fragmentShader,
+    });
+
+    this.filamentMesh = new THREE.LineSegments(baseGeo, mat);
+    this.filamentMesh.renderOrder = 3;
+    this.scene.add(this.filamentMesh);
+
+    this.setWaveCount(this.waveCount);
+  }
+
+  /**
+   * Adjust active visible horizontal wave strings (24..220).
+   */
+  setWaveCount(count) {
+    const clamped = Math.max(24, Math.min(MAX_ROWS, Math.round(count)));
+    this.waveCount = clamped;
+    if (this.filamentUniforms) {
+      this.filamentUniforms.uRows.value = clamped;
+    }
+    if (this.filamentMesh) {
+      this.filamentMesh.geometry.setDrawRange(0, clamped * (FILAMENT_COLS - 1) * 2);
+    }
+  }
+
+  /**
+   * Layer D: 14 Delicate Swirling Dark Ink Smoke Ribbons confined to the horizon & lower flanks
+   * so they carve dramatic ink wisps without blocking the upper diagonal god rays.
+   */
+  initDarkSmoke() {
+    this.smokeGroup = new THREE.Group();
+    const count = 14;
+    const planeGeo = new THREE.PlaneGeometry(24, 9.2);
+
+    this.darkSmokeSprites = [];
+    for (let i = 0; i < count; i++) {
+      const u = i / (count - 1);
+      const uniforms = {
+        uTime: { value: 0 },
+        uSeed: { value: i * 2.13 },
+        uOpacity: { value: 0.46 },
+      };
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.NormalBlending,
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uSeed;
+          uniform float uOpacity;
+          varying vec2 vUv;
+
+          ${GLSL_COMMON}
+
+          void main() {
+            vec2 p = (vUv - 0.5) * 2.0;
+            float radial = smoothstep(0.96, 0.2, length(p));
+            float boxFade =
+              smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x) *
+              smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+            // Clear upper sky so dark ink wisps never occlude the diagonal god rays
+            float topClear = smoothstep(0.96, 0.52, vUv.y);
+            vec2 curlShift = vec2(
+              fbm4(vUv * 2.6 + vec2(uTime * 0.048, uSeed)),
+              fbm4(vUv * 2.6 + vec2(uSeed + 4.1, -uTime * 0.036))
+            );
+            float n = fbm4(vUv * 3.8 + curlShift * 1.6 - vec2(uTime * 0.045, 0.0));
+            float vein = 1.0 - smoothstep(0.02, 0.14, abs(n - 0.48));
+            float cloud = smoothstep(0.36, 0.78, n) * 0.72;
+            float wisp = clamp(vein * 0.52 + cloud * 0.42, 0.0, 1.0) * radial * boxFade * topClear;
+            vec3 inkDark = vec3(0.001, 0.003, 0.005);
+            gl_FragColor = vec4(inkDark, wisp * uOpacity);
+          }
+        `,
+      });
+
+      const mesh = new THREE.Mesh(planeGeo, mat);
+      const baseX = (u - 0.5) * 58;
+      const isForegroundSkirt = i % 3 === 0;
+      const baseY = isForegroundSkirt ? -1.75 + (i % 3) * 0.35 : -0.35 + ((i % 2) - 0.5) * 0.9;
+      const baseZ = isForegroundSkirt ? -11.5 + (i % 4) * 1.2 : -18.5 + (i % 5) * 1.1;
+      mesh.position.set(baseX, baseY, baseZ);
+      mesh.renderOrder = isForegroundSkirt ? 4 : 1;
+      this.smokeGroup.add(mesh);
+      this.darkSmokeSprites.push({
+        mesh,
+        uniforms,
+        baseX,
+        baseY,
+        baseZ,
+        phase: i * 0.85,
+        isForegroundSkirt,
+      });
+    }
+
+    this.scene.add(this.smokeGroup);
+  }
+
+  /**
+   * Setup EffectComposer: RenderPass -> UnrealBloomPass -> ChromaticVignettePass.
+   * Bloom threshold 0.78 isolates glow strictly to the blazing live equalizer crest.
+   */
+  initPostProcessing() {
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(this.width, this.height),
+      this.lightPower * 0.42,
+      0.62,
+      0.78
+    );
+    this.chromaticPass = new ShaderPass(ChromaticVignetteShader);
+
+    this.composer.addPass(this.renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.chromaticPass);
+  }
+
+  /**
+   * Bind resize and pointer parallax listeners.
+   */
+  bindEvents() {
+    window.addEventListener('resize', () => this.resize());
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!this.width || !this.height) return;
+        this.pointer.tx = (e.clientX / this.width - 0.5) * 2;
+        this.pointer.ty = (e.clientY / this.height - 0.5) * 2;
+      },
+      { passive: true }
+    );
+  }
+
+  /**
+   * Resize WebGL renderer and EffectComposer cleanly.
+   */
+  resize() {
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+
+    this.renderer.setPixelRatio(this.dpr);
+    this.renderer.setSize(this.width, this.height, false);
+    this.composer.setPixelRatio(this.dpr);
+    this.composer.setSize(this.width, this.height);
+    this.bloomPass.setSize(this.width, this.height);
+  }
+
+  /**
+   * Switch between 'moving' (fly-over) and 'static' (0:50–1:02 fixed horizon).
+   */
+  setCameraMode(mode) {
+    const nextMode = mode === 'static' ? 'static' : 'moving';
+    if (nextMode !== this.cameraMode) {
+      this.cameraMode = nextMode;
+      this.scrollPos = this.writtenRow;
+      this.staticWriteAccum = 0;
+    }
+  }
+
+  /**
+   * Update visual tuning parameters from the UI controls.
+   */
+  setParams({ reactivity, flowSpeed, bloom, cameraDrift, waveCount, syncHue }) {
+    if (typeof reactivity === 'number') this.reactivity = reactivity;
+    if (typeof flowSpeed === 'number') this.flowSpeed = flowSpeed;
+    if (typeof bloom === 'number') {
+      this.lightPower = bloom;
+      this.bloomPass.strength = bloom * 0.42;
+    }
+    if (typeof cameraDrift === 'number') this.cameraDrift = cameraDrift;
+    if (typeof waveCount === 'number') this.setWaveCount(waveCount);
+    if (typeof syncHue === 'boolean') this.syncHue = syncHue;
+  }
+
+  /**
+   * Render one frame for either 'moving' (progressive fly-over) or 'static' (0:50–1:02).
+   */
+  render(timeSec, dtSec, audio) {
+    const dt = Math.min(dtSec, 0.05);
+    const isStatic = this.cameraMode === 'static';
+
+    // Smoothly blend geometry & atmospheric fog between Moving and Static modes
+    this.staticMorph += ((isStatic ? 1.0 : 0.0) - this.staticMorph) * Math.min(1, dt * 3.2);
+
+    // Always compute the live 60fps equalizer profile and wide-blurred macro silhouette
+    this.computeLiveProfile(timeSec, audio, isStatic);
+
+    let targetSpeed = 0;
+    let targetSmoke = 0.95;
+
+    if (isStatic) {
+      targetSpeed = 0;
+      targetSmoke = 0.92;
+      this.staticWriteAccum += dt * 12.0 * this.flowSpeed;
+      while (this.staticWriteAccum >= 1.0) {
+        this.staticWriteAccum -= 1.0;
+        this.writtenRow += 1;
+        this.snapshotLiveToHistoryRow(this.writtenRow);
+      }
+      this.scrollPos = this.writtenRow;
+    } else if (audio.isPlaying) {
+      this.playElapsed += dt;
+      // 0.0s–1.2s brief smoky horizon intro; 1.2s–6.5s smooth flight acceleration
+      const rampT = Math.max(0, Math.min(1, (this.playElapsed - 1.2) / 5.3));
+      const easedRamp = rampT * rampT * (3 - 2 * rampT);
+      targetSpeed = easedRamp * 1.65;
+      targetSmoke = 0.92 - 0.76 * easedRamp;
+    } else {
+      this.playElapsed = Math.max(0, this.playElapsed - dt * 2.5);
+    }
+
+    this.flySpeed += (targetSpeed - this.flySpeed) * Math.min(1, dt * 2.0);
+    this.smokeMorph += (targetSmoke - this.smokeMorph) * Math.min(1, dt * 1.8);
+
+    if (!isStatic) {
+      if (this.scrollPos < this.writtenRow) {
+        this.scrollPos = this.writtenRow;
+      }
+      this.scrollPos += dt * (this.waveCount * 0.165) * this.flowSpeed * this.flySpeed;
+      while (Math.floor(this.scrollPos) > this.writtenRow) {
+        this.writtenRow += 1;
+        this.snapshotLiveToHistoryRow(this.writtenRow);
+      }
+      // During the initial stationary intro before slices peel off, keep only the single head row synced
+      if (this.flySpeed < 0.06) {
+        this.snapshotLiveToHistoryRow(this.writtenRow);
+      }
+    }
+
+    const headMod = ((this.writtenRow % HIST_ROWS) + HIST_ROWS) % HIST_ROWS;
+    const subRow = isStatic ? 0 : this.scrollPos - Math.floor(this.scrollPos);
+
+    // Smoothly transition sky god rays & scene luminance on when music starts
+    const targetMusicGlow = audio.isPlaying ? 1.0 : 0.0;
+    const glowRate = audio.isPlaying ? 1.6 : 1.1;
+    this.musicGlow += (targetMusicGlow - this.musicGlow) * Math.min(1, dt * glowRate);
+
+    // Camera framing: locked eye-level in Static mode; rock-steady straight-ahead fly-over in Moving mode
+    if (isStatic) {
+      this.camCorridorX += (0.5 - this.camCorridorX) * Math.min(1, dt * 4.0);
+      this.lookCorridorX += (0.5 - this.lookCorridorX) * Math.min(1, dt * 4.0);
+      this.camera.position.set(0, 0.35, 14.2);
+      this.camera.lookAt(0, 0.35, -12.5);
+    } else {
+      const fgRowOffset = Math.round(this.waveCount * 0.72);
+      const fgRow = (((this.writtenRow - fgRowOffset) % HIST_ROWS) + HIST_ROWS) % HIST_ROWS;
+      this.camCorridorX += (this.rowCorridorX[fgRow] - this.camCorridorX) * Math.min(1, dt * 2.0);
+
+      const pitchMix = Math.min(1, this.flySpeed / 0.85);
+      const drift = this.cameraDrift;
+      const baseY = 2.0 + pitchMix * 2.15;
+      const baseZ = 14.5 - pitchMix * 1.5;
+      const lookY = 0.65 + pitchMix * 0.25;
+      const camX = (this.camCorridorX - 0.5) * WIDTH_SPAN * 0.42 * drift;
+
+      // Parallel straight-ahead gaze: zero roll, zero vertical bob, zero mouse-induced wobble on horizon
+      this.camera.position.set(camX, baseY, baseZ);
+      this.camera.lookAt(camX, lookY, -25.0);
+    }
+
+    // Shared wave plane & amplitude values
+    const t = timeSec * this.flowSpeed;
+    const glassHue = this.getGlassHue ? this.getGlassHue() : 192;
+    const hueRad = ((glassHue - 192) * Math.PI) / 180;
+    const syncFlag = this.syncHue ? 1.0 : 0.0;
+    const waveZ = -25.0 + (-12.5 - -25.0) * this.staticMorph;
+    const waveAmp = 5.2 + (4.4 - 5.2) * this.staticMorph;
+
+    // Update fixed sky fog & general-shape god-ray plane
+    this.skyUniforms.uTime.value = t;
+    this.skyUniforms.uCamPos.value.copy(this.camera.position);
+    this.skyUniforms.uWaveZ.value = waveZ;
+    this.skyUniforms.uWaveAmp.value = waveAmp;
+    this.skyUniforms.uStaticMorph.value = this.staticMorph;
+    this.skyUniforms.uSmokeMorph.value = this.smokeMorph;
+    this.skyUniforms.uMusicGlow.value = this.musicGlow;
+    this.skyUniforms.uLightPower.value = this.lightPower;
+    this.skyUniforms.uEnergy.value = audio.energy || 0;
+    this.skyUniforms.uHueShift.value = hueRad;
+    this.skyUniforms.uSyncHue.value = syncFlag;
+
+    // Update blazing live equalizer line
+    this.liveEqualizerUniforms.uStaticMorph.value = this.staticMorph;
+    this.liveEqualizerUniforms.uMusicGlow.value = this.musicGlow;
+    this.liveEqualizerUniforms.uWaveZ.value = waveZ;
+    this.liveEqualizerUniforms.uWaveAmp.value = waveAmp;
+    this.liveEqualizerUniforms.uHueShift.value = hueRad;
+    this.liveEqualizerUniforms.uSyncHue.value = syncFlag;
+
+    // Update frozen terrain & static echo contours
+    this.filamentUniforms.uHeadRow.value = headMod;
+    this.filamentUniforms.uSubRow.value = subRow;
+    this.filamentUniforms.uTime.value = t;
+    this.filamentUniforms.uSmokeMorph.value = this.smokeMorph;
+    this.filamentUniforms.uStaticMorph.value = this.staticMorph;
+    this.filamentUniforms.uMusicGlow.value = this.musicGlow;
+    this.filamentUniforms.uWaveAmp.value = waveAmp;
+    this.filamentUniforms.uHueShift.value = hueRad;
+    this.filamentUniforms.uSyncHue.value = syncFlag;
+
+    // Update upright dark ink tendrils (delicate horizon/lower-band wisps that never block upper god rays)
+    const movingIntroSmoke = 0.18 + 0.28 * this.smokeMorph;
+    const smokeOpacity = (movingIntroSmoke + (0.64 - movingIntroSmoke) * this.staticMorph) * (0.25 + 0.75 * this.musicGlow);
+    for (let i = 0; i < this.darkSmokeSprites.length; i++) {
+      const s = this.darkSmokeSprites[i];
+      s.uniforms.uTime.value = t;
+      s.uniforms.uOpacity.value = s.isForegroundSkirt ? smokeOpacity * 0.90 : smokeOpacity;
+      s.mesh.position.x = s.baseX + Math.sin(t * 0.14 + s.phase) * 2.2;
+      s.mesh.position.y = s.baseY + Math.cos(t * 0.18 + s.phase) * 0.42;
+    }
+
+    // Post-processing bloom strictly highlights the live equalizer crest
+    this.bloomPass.strength = this.lightPower * (0.42 + (audio.energy || 0) * 0.14 * this.reactivity);
+    this.chromaticPass.uniforms.uDispersion.value =
+      0.002 + (audio.beat || 0) * 0.0024 * this.reactivity;
+
+    this.composer.render(dt);
+  }
+}

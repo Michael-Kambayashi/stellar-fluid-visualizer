@@ -1,7 +1,5 @@
 import { GlassThemeManager } from './glassTheme.js';
-import { GalaxyBackground } from './galaxyBackground.js';
-import { FluidStarVisualizer } from './fluidStarVisualizer.js';
-import { FluxWaveVisualizer } from './fluxWaveVisualizer.js';
+import { ThreeStage } from './threeStage.js';
 import { AudioEngine } from './audioEngine.js';
 import { WindowManager } from './windowManager.js';
 import { NotepadApp } from './notepadApp.js';
@@ -10,24 +8,15 @@ import { MacBrowserApp } from './macBrowserApp.js';
 import { IslandBar } from './islandBar.js';
 
 /**
- * Application bootstrap: initialize theme, photographic galaxy background,
- * dual visualizers (Fluid Stars + 3D Flux Waves), audio engine, floating windows,
- * and ultra-minimal frosted Island Bar.
+ * Application bootstrap: initialize theme, String Theory Three.js WebGL2 stage,
+ * audio engine, floating windows, and ultra-minimal frosted Island Bar.
  */
 document.addEventListener('DOMContentLoaded', () => {
   const theme = new GlassThemeManager();
   const audioEngine = new AudioEngine();
 
-  const vizCanvas = document.getElementById('visualizer-canvas');
-  const galaxyBg = new GalaxyBackground(document.getElementById('galaxy-bg-canvas'));
-  const starVisualizer = new FluidStarVisualizer(vizCanvas, () => theme.getHue());
-  const fluxVisualizer = new FluxWaveVisualizer(vizCanvas, () => theme.getHue());
-
-  let activeVisualizerMode = 'stars'; // 'stars' | 'flux'
-
-  window.addEventListener('resize', () => {
-    fluxVisualizer.resize();
-  });
+  const threeCanvas = document.getElementById('three-canvas');
+  const threeStage = new ThreeStage(threeCanvas, () => theme.getHue());
 
   const windowManager = new WindowManager();
   windowManager.register('notepad', document.getElementById('notepad-window'));
@@ -45,13 +34,9 @@ document.addEventListener('DOMContentLoaded', () => {
   new IslandBar({
     theme,
     audioEngine,
-    starVisualizer,
-    fluxVisualizer,
+    threeStage,
     windowManager,
     videoPlayer,
-    onVisualizerModeChange: (mode) => {
-      activeVisualizerMode = mode;
-    },
   });
 
   // Main 60fps animation loop
@@ -62,13 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const timeSec = now / 1000;
 
     const audio = audioEngine.sample(timeSec);
-    galaxyBg.render(timeSec, audio.energy);
-
-    if (activeVisualizerMode === 'flux') {
-      fluxVisualizer.render(timeSec, dtSec, audio);
-    } else {
-      starVisualizer.render(timeSec, dtSec, audio);
-    }
+    threeStage.render(timeSec, dtSec, audio);
 
     requestAnimationFrame(frame);
   }

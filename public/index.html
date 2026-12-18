@@ -15,9 +15,8 @@
     <link rel="stylesheet" href="/styles/main.css" />
   </head>
   <body>
-    <!-- Galaxy & Audio Visualizer Canvases -->
-    <canvas id="galaxy-bg-canvas" aria-hidden="true"></canvas>
-    <canvas id="visualizer-canvas" aria-label="Audio graphic visualizer"></canvas>
+    <!-- String Theory Self-Illuminated 3D WebGL2 Canvas -->
+    <canvas id="three-canvas" aria-label="String Theory 3D audio visualizer"></canvas>
 
     <!-- Draggable Floating Minimalist Windows -->
     <main id="desktop-windows" class="desktop-windows" aria-label="Floating workspace windows">
@@ -271,25 +270,22 @@
 
         <!-- Tab 1: Visualizer -->
         <div class="submenu-panel" data-submenu-panel="visualizer">
-          <div class="popover-section">
-            <div class="section-label">Visualizer Mode</div>
+          <div class="popover-section" id="viz-camera-section">
+            <div class="section-label">Camera Mode</div>
             <div class="preset-btn-grid">
-              <button type="button" class="glass-pill-btn is-selected" data-viz-mode="stars">
-                Fluid Stars
+              <button type="button" class="glass-pill-btn is-selected" data-camera-mode="moving">
+                Moving
               </button>
-              <button type="button" class="glass-pill-btn" data-viz-mode="flux">
-                Flux Waves
+              <button type="button" class="glass-pill-btn" data-camera-mode="static">
+                Static (0:50–1:02)
               </button>
             </div>
           </div>
 
-          <div class="popover-section" id="star-formation-section">
-            <div class="section-label">Star Formation</div>
-            <div class="preset-btn-grid three-col" id="formation-grid">
-              <button type="button" class="glass-pill-btn is-selected" data-formation="stream">Stream</button>
-              <button type="button" class="glass-pill-btn" data-formation="vortex">Vortex</button>
-              <button type="button" class="glass-pill-btn" data-formation="aurora">Aurora</button>
-            </div>
+          <div class="popover-slider-row" id="viz-waves-row">
+            <label for="viz-waves-slider">Waves</label>
+            <input type="range" id="viz-waves-slider" class="glass-range" min="24" max="220" value="160" />
+            <span id="viz-waves-val" class="slider-val">160</span>
           </div>
 
           <div class="popover-slider-row">
@@ -299,20 +295,26 @@
           </div>
 
           <div class="popover-slider-row">
-            <label for="viz-flow-slider">Flow Speed</label>
+            <label for="viz-flow-slider">Speed</label>
             <input type="range" id="viz-flow-slider" class="glass-range" min="20" max="200" value="100" />
             <span id="viz-flow-val" class="slider-val">100%</span>
           </div>
 
           <div class="popover-slider-row">
-            <label for="viz-twinkle-slider">Shimmer</label>
-            <input type="range" id="viz-twinkle-slider" class="glass-range" min="20" max="200" value="120" />
-            <span id="viz-twinkle-val" class="slider-val">120%</span>
+            <label for="viz-bloom-slider">Light / Rays</label>
+            <input type="range" id="viz-bloom-slider" class="glass-range" min="20" max="200" value="105" />
+            <span id="viz-bloom-val" class="slider-val">105%</span>
+          </div>
+
+          <div class="popover-slider-row" id="viz-drift-row">
+            <label for="viz-drift-slider">Camera Drift</label>
+            <input type="range" id="viz-drift-slider" class="glass-range" min="0" max="200" value="100" />
+            <span id="viz-drift-val" class="slider-val">100%</span>
           </div>
 
           <label class="popover-toggle-row">
             <input type="checkbox" id="viz-sync-hue-toggle" />
-            <span>Sync visualizer accent with Glass Hue</span>
+            <span>Sync accent with Glass Hue</span>
           </label>
         </div>
 
@@ -465,6 +467,14 @@
       </button>
     </nav>
 
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/vendor/three/build/three.module.js",
+          "three/addons/": "/vendor/three/examples/jsm/"
+        }
+      }
+    </script>
     <script type="module" src="/js/app.js"></script>
   </body>
 </html>

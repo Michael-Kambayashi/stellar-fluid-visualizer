@@ -8,12 +8,14 @@ export class IslandBar {
     threeStage,
     windowManager,
     videoPlayer,
+    experimentalEditor,
   }) {
     this.theme = theme;
     this.audioEngine = audioEngine;
     this.threeStage = threeStage;
     this.windowManager = windowManager;
     this.videoPlayer = videoPlayer;
+    this.experimentalEditor = experimentalEditor;
 
     this.submenuBtn = document.getElementById('island-submenu-btn');
     this.submenuPopover = document.getElementById('submenu-popover');
@@ -145,6 +147,21 @@ export class IslandBar {
     document.getElementById('viz-sync-hue-toggle').addEventListener('change', (e) => {
       this.threeStage.setParams({ syncHue: e.target.checked });
     });
+
+    const expBtn = document.getElementById('viz-experimental-btn');
+    if (expBtn && this.experimentalEditor) {
+      expBtn.addEventListener('click', () => {
+        const willOpen = !this.experimentalEditor.isOpen;
+        this.experimentalEditor.setOpen(willOpen);
+        if (willOpen) {
+          this.setSubmenuOpen(false);
+        }
+      });
+      this.experimentalEditor.subscribe((isOpen) => {
+        expBtn.classList.toggle('is-selected', isOpen);
+        expBtn.setAttribute('aria-pressed', String(isOpen));
+      });
+    }
   }
 
   /**

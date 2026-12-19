@@ -130,6 +130,11 @@ export class ThreeStage {
     this.camCorridorX = 0.5;
     this.lookCorridorX = 0.5;
     this.currentCorridorCenter = 0.5;
+    this.currentWaveZ = -25.0;
+    this.useExperimentalLayout = false;
+    this.experimentalConfig = null;
+    this._projVec = new THREE.Vector3();
+    this._unprojVec = new THREE.Vector3();
     this.rowCorridorX = new Float32Array(HIST_ROWS).fill(0.5);
 
     this.initRenderer();
@@ -231,11 +236,69 @@ export class ThreeStage {
   }
 
   /**
+   * Enable or update a custom quadrant layout from Experimental Mode.
+   */
+  setExperimentalConfig(config, active = true) {
+    if (config && Array.isArray(config.quadrants)) {
+      this.experimentalConfig = JSON.parse(JSON.stringify(config));
+      this.useExperimentalLayout = Boolean(active);
+    } else {
+      this.useExperimentalLayout = false;
+    }
+  }
+
+  /**
+   * Project normalized horizon coordinate u (0..1) at z = currentWaveZ to viewport pixel X.
+   */
+  projectHorizonUToScreenX(u) {
+    const worldX = (u - 0.5) * WIDTH_SPAN;
+    this._projVec.set(worldX, 0, this.currentWaveZ);
+    this._projVec.project(this.camera);
+    return (this._projVec.x * 0.5 + 0.5) * this.width;
+  }
+
+  /**
+   * Convert viewport pixel clientX onto normalized horizon coordinate u (0..1) at z = currentWaveZ.
+   */
+  screenXToHorizonU(clientX) {
+    const ndcX = (clientX / Math.max(1, this.width)) * 2 - 1;
+    this._unprojVec.set(ndcX, 0, 0.5).unproject(this.camera);
+    const dir = this._unprojVec.sub(this.camera.position);
+    const denom = Math.abs(dir.z) < 0.0001 ? -0.0001 : dir.z;
+    const t = (this.currentWaveZ - this.camera.position.z) / denom;
+    const hitX = this.camera.position.x + dir.x * t;
+    const u = hitX / WIDTH_SPAN + 0.5;
+    return Math.max(0.01, Math.min(0.99, u));
+  }
+
+  /**
+   * Export current visualizer tuning parameters and active quadrant layout as plain JSON.
+   */
+  getExportableSettings() {
+    return {
+      visualizer: {
+        cameraMode: this.cameraMode,
+        waveCount: this.waveCount,
+        reactivity: Number(this.reactivity.toFixed(2)),
+        flowSpeed: Number(this.flowSpeed.toFixed(2)),
+        lightPower: Number(this.lightPower.toFixed(2)),
+        cameraDrift: Number(this.cameraDrift.toFixed(2)),
+        syncHue: this.syncHue,
+      },
+      layout: this.experimentalConfig ? JSON.parse(JSON.stringify(this.experimentalConfig)) : null,
+    };
+  }
+
+  /**
    * Compute live 60fps equalizer profile (sharp pointed left synth spire, narrow center
    * canyon gap, jagged right beat/percussion oscillations) plus 2-pass wide Gaussian-like
    * macro silhouette blur for smooth general-shape diagonal god rays.
    */
   computeLiveProfile(timeSec, audio, isStaticMode) {
+    if (this.useExperimentalLayout && this.experimentalConfig) {
+      this.computeExperimentalProfile(timeSec, audio, isStaticMode);
+      return;
+    }
     const react = this.reactivity;
     const isPlaying = Boolean(audio.isPlaying);
 
@@ -413,6 +476,229 @@ export class ThreeStage {
       this.liveProfileBytes[idx + 3] = Math.round(this.liveWarm[x] * 255);
     }
     this.liveProfileTexture.needsUpdate = true;
+  }
+
+  /**
+   * Shared 2-pass triangular horizontal blur producing smooth macro silhouette for god rays.
+   */
+  uploadLiveProfileBuffer() {
+    const R = MACRO_BLUR_RADIUS;
+    for (let x = 0; x < SPEC_W; x++) {
+      let sum = 0;
+      let wSum = 0;
+      for (let k = -R; k <= R; k++) {
+        const sx = Math.max(0, Math.min(SPEC_W - 1, x + k));
+        const w = R + 1 - Math.abs(k);
+        sum += this.liveElev[sx] * w;
+        wSum += w;
+      }
+      this.macroTmp[x] = sum / wSum;
+    }
+    for (let x = 0; x < SPEC_W; x++) {
+      let sum = 0;
+      let wSum = 0;
+      for (let k = -R; k <= R; k++) {
+        const sx = Math.max(0, Math.min(SPEC_W - 1, x + k));
+        const w = R + 1 - Math.abs(k);
+        sum += this.macroTmp[sx] * w;
+        wSum += w;
+      }
+      this.liveMacroElev[x] = (sum / wSum) * (0.15 + 0.85 * this.canyonMaskBuf[x]);
+    }
+
+    for (let x = 0; x < SPEC_W; x++) {
+      const idx = x * 4;
+      this.liveProfileBytes[idx] = Math.round(this.liveElev[x] * 255);
+      this.liveProfileBytes[idx + 1] = Math.round(this.liveGlow[x] * 255);
+      this.liveProfileBytes[idx + 2] = Math.round(Math.min(1, this.liveMacroElev[x] * 2.45) * 255);
+      this.liveProfileBytes[idx + 3] = Math.round(this.liveWarm[x] * 255);
+    }
+    this.liveProfileTexture.needsUpdate = true;
+  }
+
+  /**
+   * Compute live 60fps profile from customizable Experimental Mode quadrants.
+   */
+  computeExperimentalProfile(timeSec, audio, isStaticMode) {
+    const react = this.reactivity;
+    const isPlaying = Boolean(audio.isPlaying);
+    const cfg = this.experimentalConfig;
+    const canyonCfg = cfg.canyon || { enabled: true, center: 0.5, width: 0.05, depth: 0.9 };
+
+    const idlePulse = isPlaying ? 0 : 0.025 + 0.012 * Math.sin(timeSec * 0.9);
+    const idleBeat = isPlaying ? 0 : 0.02 + 0.01 * Math.sin(timeSec * 1.4 + 0.9);
+
+    const sub = isPlaying ? (audio.subKick || 0) * react : idleBeat;
+    const lowMid = isPlaying ? (audio.lowMid || 0) * react : idlePulse * 0.7;
+    const mid = isPlaying ? (audio.midVocal || 0) * react : idlePulse * 0.85;
+    const high = isPlaying ? (audio.highSynth || 0) * react : idlePulse;
+    const air = isPlaying ? (audio.airSpark || 0) * react : idleBeat * 0.75;
+    const kickHit = isPlaying ? (audio.kickHit || 0) * react : idleBeat * 0.5;
+    const snareHit = isPlaying ? (audio.snareHit || 0) * react : idleBeat * 0.35;
+    const energy = isPlaying ? (audio.energy || 0) * react : idlePulse * 0.8;
+
+    const canyonBaseCenter = typeof canyonCfg.center === 'number' ? canyonCfg.center : 0.5;
+    const corridorCenter = isStaticMode
+      ? canyonBaseCenter
+      : canyonBaseCenter + 0.012 * Math.sin(this.scrollPos * 0.042 + timeSec * 0.08);
+    this.currentCorridorCenter = corridorCenter;
+
+    const spec = audio.spectrum;
+    const wave = audio.waveform;
+    const quadrants = cfg.quadrants || [];
+
+    const sampleBandSpec = (tNorm, minBin, maxBin) => {
+      if (!isPlaying || !spec) return 0;
+      const clampedT = Math.max(0, Math.min(1, tNorm));
+      const idx = Math.min(127, Math.floor(minBin + clampedT * (maxBin - minBin)));
+      return (spec[idx] || 0) * react;
+    };
+
+    const getSourceDrive = (sourceId, localSpec, waveAbs) => {
+      switch (sourceId) {
+        case 'lowMid':
+          return lowMid * 1.18 + sub * 0.32 + localSpec * 0.42;
+        case 'midVocal':
+          return mid * 1.28 + lowMid * 0.25 + high * 0.18 + localSpec * 0.42;
+        case 'highSynth':
+          return high * 1.38 + air * 0.3 + mid * 0.18 + localSpec * 0.35;
+        case 'subKick':
+          return sub * 1.25 + kickHit * 0.45 + localSpec * 0.35;
+        case 'airSpark':
+          return air * 1.32 + high * 0.32 + localSpec * 0.4;
+        case 'kickHit':
+          return kickHit * 1.18 + sub * 0.45 + localSpec * 0.25;
+        case 'snareHit':
+          return snareHit * 1.15 + mid * 0.38 + air * 0.22 + localSpec * 0.25;
+        case 'beats':
+          return sub * 0.72 + kickHit * 0.82 + snareHit * 0.62 + air * 0.48 + localSpec * 0.2;
+        case 'waveform':
+          return 0.22 + energy * 0.95 + waveAbs * 0.85 * react;
+        case 'overall':
+        default:
+          return energy * 1.25 + localSpec * 0.58;
+      }
+    };
+
+    const canyonEnabled = canyonCfg.enabled !== false;
+    const canyonW = Math.max(0.01, Number(canyonCfg.width ?? 0.05));
+    const canyonDepth = Math.max(0, Math.min(1, Number(canyonCfg.depth ?? 0.9)));
+
+    for (let x = 0; x < SPEC_W; x++) {
+      const u = x / (SPEC_W - 1);
+      const audioIdx = Math.min(127, Math.floor(u * 128));
+      const waveVal = isPlaying ? (wave ? wave[audioIdx] || 0 : 0) : Math.sin(u * 46.0 + timeSec * 1.4) * 0.06;
+      const waveAbs = Math.abs(waveVal);
+
+      const dc = (u - corridorCenter) / canyonW;
+      const canyonMask = canyonEnabled ? 1.0 - canyonDepth * Math.exp(-(dc * dc)) : 1.0;
+      this.canyonMaskBuf[x] = canyonMask;
+
+      let elevSum = 0;
+      let rimSum = 0;
+      let warmSum = 0;
+
+      for (let i = 0; i < quadrants.length; i++) {
+        const q = quadrants[i];
+        if (!q || q.enabled === false) continue;
+
+        const startU = Math.min(q.startU, q.endU - 0.02);
+        const endU = Math.max(q.endU, startU + 0.02);
+        const center = (startU + endU) * 0.5;
+        const hw = (endU - startU) * 0.5;
+        const d = (u - center) / hw;
+        const absD = Math.abs(d);
+        if (absD > 1.38) continue;
+
+        // Smooth window keeps each quadrant's wave clearly bounded inside its 2 vertical lines
+        const win =
+          absD >= 1.35
+            ? 0
+            : absD <= 0.78
+              ? 1
+              : 0.5 + 0.5 * Math.cos(((absD - 0.78) / 0.57) * Math.PI);
+
+        const tNorm = (u - startU) / (2 * hw);
+        const localSpec = sampleBandSpec(tNorm, q.fftMin ?? 0, q.fftMax ?? 127);
+        const drive = getSourceDrive(q.source, localSpec, waveAbs);
+        const sharp = Math.max(0.5, Number(q.sharpness ?? 1.15));
+        const ripple = Math.max(0, Number(q.ripple ?? 0.5));
+        const gain = Math.max(0.1, Number(q.gain ?? 1.15));
+        const glowAmt = Math.max(0, Number(q.glow ?? 0.9));
+
+        let shapeVal = 0;
+        switch (q.shape) {
+          case 'spire': {
+            const core = Math.exp(-Math.pow(absD * 1.65 + 0.004, sharp));
+            const sh = Math.exp(-Math.pow(Math.abs(d - 0.36) * 2.5 + 0.004, 1.15)) * 0.28;
+            const mod = 1.0 - ripple * 0.22 + ripple * 0.22 * (0.5 + 0.5 * Math.sin(u * 82.0 + timeSec * 2.1));
+            shapeVal = Math.min(1.15, (core + sh) * mod);
+            break;
+          }
+          case 'double': {
+            const pA = Math.exp(-Math.pow(Math.abs(d - 0.26) * 2.15 + 0.004, sharp));
+            const pB = Math.exp(-Math.pow(Math.abs(d + 0.30) * 2.4 + 0.004, sharp * 1.05)) * 0.72;
+            const mod =
+              1.0 -
+              ripple * 0.28 +
+              ripple * 0.28 * (0.5 + 0.5 * Math.sin(u * 56.0 - timeSec * 1.8 + waveVal * 2.4));
+            shapeVal = Math.min(1.15, (pA + pB) * mod);
+            break;
+          }
+          case 'swell': {
+            const env = Math.exp(-Math.pow(absD * 1.18 + 0.004, Math.max(0.75, sharp)));
+            const mod =
+              1.0 -
+              ripple * 0.42 +
+              ripple * 0.42 * (0.5 + 0.5 * Math.sin(u * 32.0 + timeSec * 0.95 + this.scrollPos * 0.05));
+            shapeVal = env * mod;
+            break;
+          }
+          case 'jagged': {
+            const env = Math.exp(-(absD * absD * 1.25));
+            const oscA = Math.abs((((u * 53.0 + timeSec * 1.9 + this.scrollPos * 0.11) % 2.0) + 2.0) % 2.0 - 1.0);
+            const oscB = 0.5 + 0.5 * Math.sin(u * 145.0 - timeSec * 5.6 - this.scrollPos * 0.32 + waveVal * 3.0);
+            const oscC = Math.abs((((u * 96.0 - timeSec * 2.8) % 2.0) + 2.0) % 2.0 - 1.0);
+            const spike = Math.pow(Math.max(0.001, oscA * 0.44 + oscB * 0.34 + oscC * 0.22), Math.max(0.8, sharp));
+            shapeVal = env * (0.14 + (0.4 + ripple * 0.9) * spike);
+            break;
+          }
+          case 'spectrum': {
+            const smoothBar = localSpec * (0.65 + 0.35 * Math.pow(Math.max(0.001, 1 - absD * 0.45), sharp * 0.5));
+            const shimmer = 1.0 - ripple * 0.22 + ripple * 0.22 * (0.5 + 0.5 * Math.sin(u * 68.0 - timeSec * 2.6));
+            shapeVal = Math.max(0.04, smoothBar * 1.15 * shimmer);
+            break;
+          }
+          case 'waveform': {
+            const waveEnv = Math.max(0.06, 0.22 + waveAbs * (0.75 + ripple * 0.95));
+            const waveRipple = 0.5 + 0.5 * Math.sin(tNorm * Math.PI * (4 + Math.round(ripple * 10)) - timeSec * 4.5 + waveVal * 4.0);
+            shapeVal = Math.pow(Math.max(0.001, waveEnv * (0.55 + 0.45 * waveRipple)), sharp * 0.72);
+            break;
+          }
+          default:
+            shapeVal = Math.exp(-Math.pow(absD * 1.4, sharp));
+        }
+
+        const contrib = shapeVal * win * drive * gain;
+        elevSum += contrib;
+        rimSum += Math.pow(Math.max(0.001, shapeVal * win), 1.4) * Math.min(1, drive * 0.8) * glowAmt;
+
+        if (q.source === 'beats' || q.source === 'kickHit' || q.source === 'subKick') {
+          warmSum += Math.max(0, Math.min(1, (sub + kickHit - 0.32) * 1.05 * shapeVal * win));
+        }
+      }
+
+      const floorRipple = isStaticMode ? 0.005 : 0.012 + 0.005 * Math.sin(u * 26.0 + timeSec * 0.6);
+      const edgeTaper = Math.sin(u * Math.PI);
+      const rawElev = (floorRipple + elevSum * canyonMask) * Math.pow(Math.max(0, edgeTaper), 0.18);
+      const elev = Math.tanh(Math.max(0, rawElev) * 0.90);
+
+      this.liveElev[x] = elev;
+      this.liveGlow[x] = Math.min(1, elev * 0.76 + Math.min(1, rimSum * 0.52) * canyonMask);
+      this.liveWarm[x] = Math.min(1, warmSum * canyonMask);
+    }
+
+    this.uploadLiveProfileBuffer();
   }
 
   /**
@@ -1195,6 +1481,7 @@ export class ThreeStage {
     const syncFlag = this.syncHue ? 1.0 : 0.0;
     const waveZ = -25.0 + (-12.5 - -25.0) * this.staticMorph;
     const waveAmp = 5.2 + (4.4 - 5.2) * this.staticMorph;
+    this.currentWaveZ = waveZ;
 
     // Update fixed sky fog & general-shape god-ray plane
     this.skyUniforms.uTime.value = t;

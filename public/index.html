@@ -282,6 +282,22 @@
             </div>
           </div>
 
+          <button
+            type="button"
+            id="viz-experimental-btn"
+            class="glass-pill-btn viz-experimental-trigger"
+            aria-pressed="false"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="6" y1="3" x2="6" y2="21" />
+              <line x1="18" y1="3" x2="18" y2="21" />
+              <path d="M6 12h12" />
+              <circle cx="6" cy="12" r="2" fill="currentColor" />
+              <circle cx="18" cy="12" r="2" fill="currentColor" />
+            </svg>
+            <span>Experimental Mode (Quadrants)</span>
+          </button>
+
           <div class="popover-slider-row" id="viz-waves-row">
             <label for="viz-waves-slider">Waves</label>
             <input type="range" id="viz-waves-slider" class="glass-range" min="24" max="220" value="160" />
@@ -466,6 +482,180 @@
         <span id="submenu-audio-dot" class="submenu-audio-dot" aria-hidden="true"></span>
       </button>
     </nav>
+
+    <!-- Experimental Mode: Draggable 2-Line Quadrant Guides -->
+    <div id="quadrant-overlay" class="quadrant-overlay is-hidden" aria-label="Quadrant boundary guides"></div>
+
+    <!-- Experimental Mode: Compact Draggable Quadrant Studio Panel -->
+    <aside
+      id="experimental-panel"
+      class="experimental-panel glass-window is-hidden"
+      aria-label="Experimental Quadrant Studio"
+    >
+      <div class="exp-header">
+        <button
+          type="button"
+          id="exp-panel-drag-handle"
+          class="exp-drag-handle"
+          aria-label="Quadrant Studio handle. Use arrow keys to move."
+          title="Drag or use arrow keys to move"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="9" cy="6" r="1.7" />
+            <circle cx="15" cy="6" r="1.7" />
+            <circle cx="9" cy="12" r="1.7" />
+            <circle cx="15" cy="12" r="1.7" />
+            <circle cx="9" cy="18" r="1.7" />
+            <circle cx="15" cy="18" r="1.7" />
+          </svg>
+          <span>Quadrant Studio</span>
+        </button>
+        <div class="exp-header-actions">
+          <span id="exp-status-text" class="exp-status-badge" aria-live="polite"></span>
+          <button type="button" id="exp-close-btn" class="minimal-icon-btn" aria-label="Close Quadrant Studio">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="exp-body">
+        <div class="exp-chips-bar">
+          <div id="exp-quadrant-chips" class="exp-chips-list" role="group" aria-label="Quadrants"></div>
+          <div class="exp-chip-actions">
+            <button type="button" id="exp-add-btn" class="glass-mini-btn exp-add-btn" title="Add quadrant">+ Add</button>
+            <button type="button" id="exp-dup-btn" class="glass-mini-btn" title="Duplicate selected quadrant">Dup</button>
+            <button type="button" id="exp-del-btn" class="glass-mini-btn danger" title="Delete selected quadrant">Del</button>
+          </div>
+        </div>
+
+        <div class="dropdown-divider"></div>
+
+        <div class="exp-field-grid">
+          <label class="exp-field">
+            <span>Name</span>
+            <input type="text" id="exp-q-name" class="glass-input exp-input" maxlength="28" />
+          </label>
+          <label class="exp-check-inline">
+            <input type="checkbox" id="exp-q-enabled" />
+            <span>Active</span>
+          </label>
+        </div>
+
+        <label class="exp-field">
+          <span>Measured Signal</span>
+          <select id="exp-q-source" class="exp-select"></select>
+        </label>
+
+        <label class="exp-field">
+          <span>Wave Shape</span>
+          <select id="exp-q-shape" class="exp-select"></select>
+        </label>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-start">Left Edge</label>
+          <input type="range" id="exp-q-start" class="glass-range" min="2" max="95" value="12" />
+          <span id="exp-q-start-val" class="slider-val">12%</span>
+        </div>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-end">Right Edge</label>
+          <input type="range" id="exp-q-end" class="glass-range" min="5" max="98" value="27" />
+          <span id="exp-q-end-val" class="slider-val">27%</span>
+        </div>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-gain">Height / Gain</label>
+          <input type="range" id="exp-q-gain" class="glass-range" min="10" max="250" value="118" />
+          <span id="exp-q-gain-val" class="slider-val">1.18</span>
+        </div>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-sharpness">Sharpness</label>
+          <input type="range" id="exp-q-sharpness" class="glass-range" min="50" max="220" value="125" />
+          <span id="exp-q-sharpness-val" class="slider-val">1.25</span>
+        </div>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-ripple">Detail / Ripple</label>
+          <input type="range" id="exp-q-ripple" class="glass-range" min="0" max="150" value="42" />
+          <span id="exp-q-ripple-val" class="slider-val">0.42</span>
+        </div>
+
+        <div class="exp-slider-row">
+          <label for="exp-q-glow">Rim Glow</label>
+          <input type="range" id="exp-q-glow" class="glass-range" min="0" max="150" value="72" />
+          <span id="exp-q-glow-val" class="slider-val">0.72</span>
+        </div>
+
+        <div class="dropdown-divider"></div>
+
+        <div class="exp-canyon-row">
+          <label class="exp-check-inline">
+            <input type="checkbox" id="exp-canyon-enabled" checked />
+            <span>Center Gap</span>
+          </label>
+          <div class="exp-canyon-slider">
+            <input type="range" id="exp-canyon-width" class="glass-range" min="10" max="120" value="50" aria-label="Center gap width" />
+            <span id="exp-canyon-width-val" class="slider-val">5.0%</span>
+          </div>
+        </div>
+
+        <p class="exp-hint">
+          Drag either vertical line to resize a quadrant, or drag its top label pill to slide it across the horizon.
+        </p>
+      </div>
+
+      <div class="exp-footer">
+        <button type="button" id="exp-guides-btn" class="glass-pill-btn is-selected" aria-pressed="true">Guides</button>
+        <button type="button" id="exp-save-btn" class="glass-pill-btn">Save</button>
+        <button type="button" id="exp-reset-btn" class="glass-pill-btn">Reset</button>
+        <button type="button" id="exp-export-btn" class="glass-action-btn">Extract</button>
+      </div>
+    </aside>
+
+    <!-- Live region for keyboard drag feedback -->
+    <div id="experimental-live-region" class="visually-hidden" aria-live="polite"></div>
+
+    <!-- Native Modal Dialog for Extracting / Importing Exact JSON Settings -->
+    <dialog
+      id="experimental-export-dialog"
+      class="experimental-dialog glass-surface"
+      aria-labelledby="exp-export-title"
+      closedby="any"
+    >
+      <div class="exp-dialog-header">
+        <h1 id="exp-export-title">Extract Visualizer Settings</h1>
+        <form method="dialog">
+          <button type="submit" class="minimal-icon-btn" aria-label="Close dialog">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </form>
+      </div>
+      <p class="exp-dialog-sub">
+        Copy this JSON to share your exact layout here so I can make it the default, or edit &amp; apply a saved preset back in.
+      </p>
+      <textarea
+        id="exp-export-json"
+        class="exp-export-textarea"
+        spellcheck="false"
+        aria-label="Exported visualizer JSON settings"
+      ></textarea>
+      <div class="exp-dialog-footer">
+        <span id="exp-export-status" class="exp-export-status" aria-live="polite"></span>
+        <div class="exp-dialog-btns">
+          <button type="button" id="exp-apply-json-btn" class="glass-pill-btn">Apply JSON</button>
+          <button type="button" id="exp-download-json-btn" class="glass-pill-btn">Download .json</button>
+          <button type="button" id="exp-copy-json-btn" class="glass-action-btn">Copy JSON</button>
+          <form method="dialog">
+            <button type="submit" class="glass-pill-btn">Close</button>
+          </form>
+        </div>
+      </div>
+    </dialog>
 
     <script type="importmap">
       {

@@ -6,6 +6,7 @@ import { NotepadApp } from './notepadApp.js';
 import { VideoPlayerApp } from './videoPlayerApp.js';
 import { MacBrowserApp } from './macBrowserApp.js';
 import { IslandBar } from './islandBar.js';
+import { ExperimentalEditor } from './experimentalEditor.js';
 
 /**
  * Application bootstrap: initialize theme, String Theory Three.js WebGL2 stage,
@@ -31,12 +32,15 @@ document.addEventListener('DOMContentLoaded', () => {
   );
   new MacBrowserApp(document.getElementById('browser-window'), windowManager, audioEngine);
 
+  const experimentalEditor = new ExperimentalEditor({ threeStage });
+
   new IslandBar({
     theme,
     audioEngine,
     threeStage,
     windowManager,
     videoPlayer,
+    experimentalEditor,
   });
 
   // Main 60fps animation loop
@@ -48,6 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const audio = audioEngine.sample(timeSec);
     threeStage.render(timeSec, dtSec, audio);
+    experimentalEditor.syncOverlayPositions();
 
     requestAnimationFrame(frame);
   }
